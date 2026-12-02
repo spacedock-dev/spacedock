@@ -104,6 +104,74 @@ func TestBrewRepairUpdate(t *testing.T) {
 	}
 }
 
+func TestBrewRepairPromotesSubspaceBeta(t *testing.T) {
+	for _, tc := range []struct {
+		name, installed, failure, want, writes string
+		code                                   int
+	}{
+		{"promote", "0.17.0-beta.1", "", "subspace 0.17.0 verified", "brew\nclaude subspace\ncodex subspace", 0},
+		{"future beta", "0.18.0-beta.1", "", "would require a downgrade", "", 1},
+		{"missing archive", "0.17.0-beta.1", "missing-archive", "archive unavailable", "", 1},
+		{"retry after linking", "0.17.0-beta.1", "fail-brew", "failure after linking", "brew", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := stageBrewRepair(t, "spacedock", "3.0.1", "3.0.1", tc.failure)
+			bin := filepath.Join(root, "bin")
+			if err := os.Remove(filepath.Join(bin, "spacedock-compass")); err != nil {
+				t.Fatal(err)
+			}
+			for _, version := range []string{tc.installed, "0.17.0"} {
+				writeProgram(t, filepath.Join(root, "Cellar", "subspace-beta", version, "bin", "spacedock-review"), version)
+			}
+			active := filepath.Join(root, "Cellar", "subspace-beta", tc.installed, "bin", "spacedock-review")
+			if err := os.Symlink(active, filepath.Join(bin, "spacedock-review")); err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, filepath.Join(root, "keg"), tc.installed)
+			infoPath := filepath.Join(root, "info")
+			info, err := os.ReadFile(infoPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, infoPath, strings.ReplaceAll(string(info), "compass", "subspace-beta"))
+			formula := filepath.Join("Formula", "subspace-beta.rb")
+			tap := filepath.Join(root, "tap")
+			commitFixtureFile(t, tap, formula, "# stable "+tc.installed+"\n", "beta formula")
+			brewFixtureGit(t, tap, "update-ref", "refs/remotes/origin/main", "HEAD")
+			publisher := filepath.Join(root, "tap-publisher")
+			clonePublisher(t, tap, publisher)
+			commitFixtureFile(t, publisher, formula, "# stable 0.17.0\n", "stable formula")
+			rewriteGitHubRemotes(t, map[string]string{spacedockTapRemote: publisher})
+
+			brew := strings.NewReplacer("spacedock-compass", "spacedock-review", "compass", "subspace-beta", "3.0.1", "0.17.0").Replace(brewRepairFixtureBrew)
+			mustWrite(t, filepath.Join(bin, "brew"), brew)
+			market := filepath.Join(root, "market")
+			mustWrite(t, filepath.Join(market, ".claude-plugin", "marketplace.json"),
+				`{"name":"spacedock","plugins":[{"name":"subspace","version":"0.17.0","source":"./subspace"}]}`)
+			for _, host := range []string{"claude", "codex"} {
+				mustWrite(t, filepath.Join(root, host+"-subspace"), tc.installed)
+				writeFileWithDirs(t, filepath.Join(market, "subspace", manifestSubpath(host)), `{"name":"subspace","version":"0.17.0"}`)
+				mustWrite(t, filepath.Join(bin, host), strings.ReplaceAll(brewRepairFixtureHost, "1.1.0", "0.17.0"))
+			}
+
+			if out := runBrewRepairFixture(t, root, tc.code); !strings.Contains(out, tc.want) {
+				t.Fatalf("wanted %q in output:\n%s", tc.want, out)
+			}
+			assertBrewRepairWrites(t, root, tc.writes)
+			if tc.failure == "fail-brew" {
+				if err := os.Remove(filepath.Join(root, tc.failure)); err != nil {
+					t.Fatal(err)
+				}
+				mustWrite(t, filepath.Join(root, "changes"), "")
+				if out := runBrewRepairFixture(t, root, 0); !strings.Contains(out, "subspace 0.17.0 verified") {
+					t.Fatal(out)
+				}
+				assertBrewRepairWrites(t, root, "claude subspace\ncodex subspace")
+			}
+		})
+	}
+}
+
 func TestBrewRepairMissingProgram(t *testing.T) {
 	for _, tc := range []struct {
 		name, extras, installFrom, want string

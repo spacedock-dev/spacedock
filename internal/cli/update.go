@@ -168,7 +168,9 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 		if brew {
 			h.err = repair.refreshCorePlugin(h.name)
 			for _, ext := range independentExtensions {
-				h.err = errors.Join(h.err, repair.refreshExtensionPlugin(h.name, ext.name))
+				if !handled[ext.name] {
+					h.err = errors.Join(h.err, repair.refreshExtensionPlugin(h.name, ext.name))
+				}
 			}
 		} else if d.runSelf == nil {
 			out, h.err = d.host.Install(h.name, channelMarketplaceSource(devBranch), devBranch)
