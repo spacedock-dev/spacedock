@@ -105,6 +105,9 @@ func TestStableClaudeInstallRefreshesOnlyWhenNeeded(t *testing.T) {
 		{"installed plugin", `[{"id":"compass@spacedock","scope":"user"}]`, "[]", "", true, true, true},
 		{"project plugin", `[{"id":"compass@spacedock","scope":"project"}]`, "[]", "", true, true, true},
 		{"compass install fails", "[]", "[]", "plugin install compass@spacedock", false, true, false},
+		{"subspace install fails", "[]", "[]", "plugin install subspace@spacedock", false, false, true},
+		{"edge on a fresh profile", "[]", "[]", "", true, true, true},
+		{"custom source on a fresh profile", "[]", "[]", "", true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -112,7 +115,12 @@ func TestStableClaudeInstallRefreshesOnlyWhenNeeded(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", config)
 			t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", "")
 			t.Setenv("CLAUDE_CODE_PLUGIN_SEED_DIR", "")
+			source, branch, marketplace := defaultMarketplaceSource, "main", "spacedock"
 			switch tc.name {
+			case "edge on a fresh profile":
+				source, branch, marketplace = defaultMarketplaceSource+"@edge", "next", "spacedock-edge"
+			case "custom source on a fresh profile":
+				source = "synthetic/local"
 			case "custom plugin cache":
 				t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", t.TempDir())
 			case "custom plugin seed":
@@ -139,7 +147,7 @@ esac
 			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0755); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := (execHost{}).Install("claude", defaultMarketplaceSource, "main"); err != nil {
+			if _, err := (execHost{}).Install("claude", source, branch); err != nil {
 				t.Fatal(err)
 			}
 			calls, err := os.ReadFile(log)
@@ -147,13 +155,13 @@ esac
 				t.Fatal(err)
 			}
 			for call, want := range map[string]bool{
-				"plugin marketplace add " + defaultMarketplaceSource: true,
-				"plugin install spacedock@spacedock":                 true,
-				"plugin install compass@spacedock":                   true,
-				"plugin install subspace@spacedock":                  true,
-				"plugin marketplace update spacedock":                tc.refreshMarket,
-				"plugin update compass@spacedock":                    tc.refreshCompass,
-				"plugin update subspace@spacedock":                   tc.refreshSubspace,
+				"plugin marketplace add " + source:         true,
+				"plugin install spacedock@" + marketplace:  true,
+				"plugin install compass@spacedock":         true,
+				"plugin install subspace@spacedock":        true,
+				"plugin marketplace update " + marketplace: tc.refreshMarket,
+				"plugin update compass@spacedock":          tc.refreshCompass,
+				"plugin update subspace@spacedock":         tc.refreshSubspace,
 			} {
 				if strings.Contains(string(calls), call+"\n") != want {
 					t.Errorf("call %q, want present=%v; calls:\n%s", call, want, calls)
