@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -35,6 +36,25 @@ func TestInstallVerbosePreservesOutputAndNamesSkippedWork(t *testing.T) {
 		if !strings.Contains(stderr.String(), line) {
 			t.Errorf("stderr did not contain %q:\n%s", line, &stderr)
 		}
+	}
+}
+
+func TestInstallVerboseWarnsWhenResolvedClaudeManifestIsMissing(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	installPath := filepath.Join(t.TempDir(), "deleted-plugin-cache")
+	stubClaudeInventory(t, fmt.Sprintf(`[{"id":%q,"installPath":%q,"scope":"user"}]`, channelPluginID(devBranch), installPath))
+
+	var stdout, stderr bytes.Buffer
+	args := []string{"--host", "claude", "--check", "--verbose"}
+	if code := runInstallCommand(context.Background(), args, os.Environ(), t.TempDir(), &stdout, &stderr, fixedStepClock()); code != 0 {
+		t.Fatalf("install --check exited %d:\n%s", code, &stderr)
+	}
+	if !strings.Contains(stdout.String(), "no installed Spacedock plugin found for host claude") {
+		t.Errorf("stdout missing no-plugin report:\n%s", &stdout)
+	}
+	const warning = "Warning: Check Claude Code plugin compatibility (0.125s; no installed plugin found; continuing)"
+	if !slices.Contains(traceLines(stderr.String()), warning) {
+		t.Errorf("stderr missing %q:\n%s", warning, &stderr)
 	}
 }
 
@@ -137,6 +157,8 @@ func TestInstallVerboseUsageDoesNotStartTiming(t *testing.T) {
 		{"install", "--verbose", "--plugin-dir"},
 		{"install", "--plugin-dir", "--verbose"},
 		{"install", "--verbose", "--unknown"},
+		{"install", "--verbose", "--host", "bogus"},
+		{"install", "--verbose", "--host", "claude", "--plugin-dir", "/tmp/x"},
 		{"doctor", "--verbose"},
 	} {
 		var stdout, stderr bytes.Buffer

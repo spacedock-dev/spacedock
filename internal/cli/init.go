@@ -118,18 +118,18 @@ func runDoctorWithProgress(ctx context.Context, args []string, ops hostOps, stdo
 		fmt.Fprintf(stderr, "spacedock doctor: could not resolve the installed %s plugin: %v\n", host, err)
 		return 1
 	}
-	// An empty resolved path is the no-plugin-found report; RunDoctor renders it
-	// from a non-existent path as a non-fatal report. Inventory is deliberately
-	// queried afterward, and its report never changes the compatibility exit code.
+	// Use the same verdict for the report and trace. Inventory is queried
+	// afterward and its report never changes the compatibility exit code.
 	compat := progress.start("Check " + hostTitle(host) + " plugin compatibility")
-	compatCode := contract.RunDoctor(resolved, host, displayVersion(), runningEdgeCask(), stdout, stderr)
-	switch {
-	case compatCode != 0:
-		compat.outcome("Failed", "; compatibility check failed")
-	case resolved == "":
+	result := contract.ManifestVerdict(resolved, host, displayVersion(), runningEdgeCask())
+	compatCode := contract.PrintDoctorResult(result, stdout, stderr)
+	switch result.Verdict {
+	case contract.NoPluginFound:
 		compat.outcome("Warning", "; no installed plugin found; continuing")
-	default:
+	case contract.Compatible:
 		compat.end(nil, false)
+	default:
+		compat.outcome("Failed", "; compatibility check failed")
 	}
 	list := progress.start("Check " + hostTitle(host) + " plugin enablement")
 	inventory, err := ops.PluginInventory(host)
