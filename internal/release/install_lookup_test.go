@@ -1,6 +1,8 @@
 package release
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,6 +108,46 @@ func lookupRun(t *testing.T) (*extrasRun, string) {
 	r := newExtrasRun(t, "1.0.1")
 	osName, arch := goosArch(t)
 	return r, r.stubCurl(osName, arch)
+}
+
+func TestInstallEdgeResolvesPublishedReleasesByVersion(t *testing.T) {
+	firstPage := []string{"v0.28.1"}
+	for i := range 99 {
+		firstPage = append(firstPage, fmt.Sprintf("v0.27.%d", i))
+	}
+	for _, tc := range []struct {
+		name, want string
+		pages      [][]string
+	}{
+		{"newer version published earlier", "v0.29.0-pre0", [][]string{{"v0.28.1", "v0.29.0-pre0"}}},
+		{"stable wins on the same version", "v0.29.0", [][]string{{"v0.29.0-pre10", "v0.29.0", "v0.28.1"}}},
+		{"higher version on the next page", "v0.29.0-pre10", [][]string{firstPage, {"v0.29.0-pre9", "v0.29.0-pre10"}}},
+		{"empty page after a full page", "v0.28.1", [][]string{firstPage, {}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := lookupRun(t)
+			env := []string{"SPACEDOCK_PRINT_TARGET=1", "SPACEDOCK_CHANNEL=edge",
+				"STUB_ROUTE=" + tc.pages[0][0], "STUB_TAGS=v9.9.9"}
+			for i, tags := range tc.pages {
+				releases := make([]map[string]string, 0, len(tags))
+				for _, tag := range tags {
+					releases = append(releases, map[string]string{"tag_name": tag})
+				}
+				body, err := json.MarshalIndent(releases, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(releases) == 0 {
+					body = []byte("[\n\n]\n")
+				}
+				env = append(env, fmt.Sprintf("STUB_RELEASES_PAGE_%d=%s", i+1, body))
+			}
+			stderr, code := r.runWith(env...)
+			if code != 0 || !strings.Contains(stderr, "resolved edge channel to "+tc.want+"\n") {
+				t.Fatalf("exit=%d, want %s:\n%s", code, tc.want, stderr)
+			}
+		})
+	}
 }
 
 func TestInstallResolvesTheNewestTagByVersionWhenGitHubDoesNotAnswer(t *testing.T) {

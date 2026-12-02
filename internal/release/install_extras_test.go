@@ -397,6 +397,10 @@ case "$url" in
 		printf '{"name":"spacedock","plugins":[%s{"name":"beta","version":"%s"}]}\n' "$alpha" "${STUB_LISTED_BETA:-1.0.1}" ;;
 	https://api.github.com/*)
 		[ "$STUB_API" = fail ] || [ "$repo" = "$STUB_FAIL_REPO" ] && exit 22
+		case "$url" in
+			*'?per_page=100&page=1') [ -z "${STUB_RELEASES_PAGE_1:-}" ] || { printf '%s\n' "$STUB_RELEASES_PAGE_1"; exit 0; } ;;
+			*'?per_page=100&page=2') printf '%s\n' "${STUB_RELEASES_PAGE_2:-[]}"; exit 0 ;;
+		esac
 		[ "$STUB_API" != null ] || { printf '[{"tag_name":null}]\n'; exit 0; }
 		[ "$STUB_API" != traversal ] || tag='v1.2.3/../../evil'
 		printf '[{"tag_name": "%s"}]\n' "$tag" ;;

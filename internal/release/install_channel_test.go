@@ -146,7 +146,7 @@ func TestInstallChannelURLBaseAssetName(t *testing.T) {
 }
 
 // TestInstallChannelLiveEdgeResolution locks AC-3 and AC-2's production half
-// against the live GitHub API: edge resolves the newest release INCLUDING
+// against the live GitHub API: edge resolves the highest release version INCLUDING
 // prereleases, both channels disclose the tag they resolved before any download,
 // and the constructed URL is one the release actually publishes. The
 // byte-for-byte match against browser_download_url is what catches an unsuffixed
@@ -154,7 +154,7 @@ func TestInstallChannelURLBaseAssetName(t *testing.T) {
 // never reds — when the API is unreachable or rate-limited, the pattern
 // install_url_test.go already uses (a 403 produces the same resolution failure).
 func TestInstallChannelLiveEdgeResolution(t *testing.T) {
-	rel, ok := fetchNewestRelease(t)
+	rel, ok := fetchHighestRelease(t)
 	if !ok {
 		t.Skip("github releases list API unreachable; skipping live edge resolution check")
 	}
@@ -190,26 +190,39 @@ func TestInstallChannelLiveEdgeResolution(t *testing.T) {
 	t.Errorf("newest release %s publishes no %s, so the edge channel would 404 on this host", rel.TagName, asset)
 }
 
-// fetchNewestRelease pulls the newest release INCLUDING prereleases — the
-// endpoint the edge channel resolves, and the independent oracle for what it
-// should have resolved. ok=false on any network, status, or decode failure so
-// the caller skips rather than reds on flakiness or a rate limit.
-func fetchNewestRelease(t *testing.T) (ghRelease, bool) {
+func fetchHighestRelease(t *testing.T) (ghRelease, bool) {
 	t.Helper()
 	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get("https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=1")
-	if err != nil {
-		return ghRelease{}, false
+	var highest ghRelease
+	for page := 1; ; page++ {
+		url := fmt.Sprintf("https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=%d", page)
+		resp, err := client.Get(url)
+		if err != nil {
+			return ghRelease{}, false
+		}
+		var releases []ghRelease
+		err = json.NewDecoder(resp.Body).Decode(&releases)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || err != nil {
+			return ghRelease{}, false
+		}
+		for _, rel := range releases {
+			version := strings.TrimPrefix(rel.TagName, "v")
+			if !strings.HasPrefix(rel.TagName, "v") {
+				continue
+			}
+			current := strings.TrimPrefix(highest.TagName, "v")
+			if current == "" {
+				current = version
+			}
+			if cmp, err := ComparePreVersion(version, current); err == nil && (highest.TagName == "" || cmp > 0) {
+				highest = rel
+			}
+		}
+		if len(releases) < 100 {
+			return highest, highest.TagName != ""
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ghRelease{}, false
-	}
-	var rels []ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil || len(rels) == 0 || rels[0].TagName == "" {
-		return ghRelease{}, false
-	}
-	return rels[0], true
 }
 
 // runInstallCapture installs from a local dist into a fresh dir on the given
