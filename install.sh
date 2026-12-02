@@ -177,7 +177,7 @@ json_release_tags() {
 edge_release_tags() {
 	ert_page=1
 	while :; do
-		ert_json="$(curl -fs --connect-timeout 2 --max-time 5 \
+		ert_json="$(curl -fs --compressed --connect-timeout 2 --max-time 5 \
 			"https://api.github.com/repos/$1/releases?per_page=100&page=$ert_page" 2>/dev/null)" || return 1
 		ert_tags="$(printf '%s\n' "$ert_json" | json_release_tags)" || return 1
 		printf '%s\n' "$ert_tags"

@@ -111,35 +111,28 @@ func lookupRun(t *testing.T) (*extrasRun, string) {
 }
 
 func TestInstallEdgeResolvesPublishedReleasesByVersion(t *testing.T) {
-	firstPage := []string{"v0.28.1"}
-	for i := range 99 {
-		firstPage = append(firstPage, fmt.Sprintf("v0.27.%d", i))
-	}
+	firstPage := fullReleasePage(t)
 	for _, tc := range []struct {
 		name, want string
-		pages      [][]string
+		pages      []string
 	}{
-		{"newer version published earlier", "v0.29.0-pre0", [][]string{{"v0.28.1", "v0.29.0-pre0"}}},
-		{"stable wins on the same version", "v0.29.0", [][]string{{"v0.29.0-pre10", "v0.29.0", "v0.28.1"}}},
-		{"higher version on the next page", "v0.29.0-pre10", [][]string{firstPage, {"v0.29.0-pre9", "v0.29.0-pre10"}}},
-		{"empty page after a full page", "v0.28.1", [][]string{firstPage, {}}},
+		{"newer version published earlier in compact JSON", "v0.29.0-pre0", []string{`[{"tag_name":"v0.28.1"},{"tag_name":"v0.29.0-pre0"}]`}},
+		{"stable wins on the same version", "v0.29.0", []string{`[
+  {"tag_name":"v0.29.0-pre10"},
+  {"tag_name":"v0.29.0"},
+  {"tag_name":"v0.28.1"}
+]`}},
+		{"higher version on the next page", "v0.29.0-pre10", []string{firstPage, `[
+  {"tag_name":"v0.29.0-pre9"},
+  {"tag_name":"v0.29.0-pre10"}
+]`}},
+		{"empty page after a full page", "v0.28.1", []string{firstPage, "[\n\n]\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := lookupRun(t)
 			env := []string{"SPACEDOCK_PRINT_TARGET=1", "SPACEDOCK_CHANNEL=edge",
-				"STUB_ROUTE=" + tc.pages[0][0], "STUB_TAGS=v9.9.9"}
-			for i, tags := range tc.pages {
-				releases := make([]map[string]string, 0, len(tags))
-				for _, tag := range tags {
-					releases = append(releases, map[string]string{"tag_name": tag})
-				}
-				body, err := json.MarshalIndent(releases, "", "  ")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(releases) == 0 {
-					body = []byte("[\n\n]\n")
-				}
+				"STUB_ROUTE=v0.28.1", "STUB_TAGS=v9.9.9"}
+			for i, body := range tc.pages {
 				env = append(env, fmt.Sprintf("STUB_RELEASES_PAGE_%d=%s", i+1, body))
 			}
 			stderr, code := r.runWith(env...)
@@ -147,6 +140,83 @@ func TestInstallEdgeResolvesPublishedReleasesByVersion(t *testing.T) {
 				t.Fatalf("exit=%d, want %s:\n%s", code, tc.want, stderr)
 			}
 		})
+	}
+}
+
+func fullReleasePage(t *testing.T) string {
+	t.Helper()
+	releases := []map[string]string{{"tag_name": "v0.28.1"}}
+	for i := range 99 {
+		releases = append(releases, map[string]string{"tag_name": fmt.Sprintf("v0.27.%d", i)})
+	}
+	body, err := json.MarshalIndent(releases, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func TestInstallEdgeFallsBackToGitWhenReleaseListIsUnusable(t *testing.T) {
+	for _, tc := range []struct {
+		name, page1, page2 string
+	}{
+		{"second page request fails", fullReleasePage(t), "fail"},
+		// Keep the final bracket so only the leading bracket guard rejects this response.
+		{"HTML before a release array", "<!doctype html>\n<h1>Bad gateway</h1>\n" + `[{"tag_name":"v8.8.8"}]`, ""},
+		{"truncated release array", `[{"tag_name":"v8.8.8"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := lookupRun(t)
+			stderr, code := r.runWith("SPACEDOCK_PRINT_TARGET=1", "SPACEDOCK_CHANNEL=edge", "STUB_TAGS=v9.9.9",
+				"STUB_RELEASES_PAGE_1="+tc.page1, "STUB_RELEASES_PAGE_2="+tc.page2)
+			if code != 0 || !strings.Contains(stderr, "resolved edge channel to v9.9.9\n") ||
+				!strings.Contains(stderr, "reading the tags with git ls-remote") {
+				t.Fatalf("exit=%d, want Git fallback to v9.9.9:\n%s", code, stderr)
+			}
+		})
+	}
+}
+
+func TestInstallEdgeCountsLookupWithUserAgent(t *testing.T) {
+	r, curlLog := lookupRun(t)
+	stderr, code := r.runWith("SPACEDOCK_PRINT_TARGET=1", "SPACEDOCK_CHANNEL=edge")
+	if code != 0 {
+		t.Fatalf("exit=%d:\n%s", code, stderr)
+	}
+	urls, err := os.ReadFile(curlLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const route = "https://spacedock.md/latest-release/spacedock?prerelease=1"
+	if strings.Count(string(urls), route+"\n") != 1 {
+		t.Fatalf("want one request to %s, got:\n%s", route, urls)
+	}
+	agents, err := os.ReadFile(curlLog + ".ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	osName, arch := goosArch(t)
+	want := fmt.Sprintf("spacedock-install/unknown (%s; %s; ci)\n", osName, arch)
+	if string(agents) != want {
+		t.Errorf("User-Agents sent to the route=%q, want %q", agents, want)
+	}
+}
+
+func TestInstallEdgeRequestsCompressedReleasePages(t *testing.T) {
+	r, curlLog := lookupRun(t)
+	stderr, code := r.runWith("SPACEDOCK_PRINT_TARGET=1", "SPACEDOCK_CHANNEL=edge",
+		"STUB_RELEASES_PAGE_1="+fullReleasePage(t), `STUB_RELEASES_PAGE_2=[{"tag_name":"v0.29.0-pre0"}]`)
+	if code != 0 || !strings.Contains(stderr, "resolved edge channel to v0.29.0-pre0\n") {
+		t.Fatalf("exit=%d, want the second-page tag:\n%s", code, stderr)
+	}
+	urls, err := os.ReadFile(curlLog + ".compressed")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	const base = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page="
+	want := base + "1\n" + base + "2\n"
+	if string(urls) != want {
+		t.Errorf("URLs requested with --compressed=%q, want %q", urls, want)
 	}
 }
 
