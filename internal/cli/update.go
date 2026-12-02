@@ -234,7 +234,8 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 	printUpdateChanges(stdout, before, after, before.brewCask, hosts, pi)
 	var unresolved []mixedExtension
 	for _, m := range after.mixed {
-		if !handled[m.name] {
+		// Homebrew repair plans verify Claude Code and Codex. Pi uses its own package readback.
+		if !handled[m.name] || m.host == "Pi" {
 			unresolved = append(unresolved, m)
 		}
 	}
