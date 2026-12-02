@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -34,6 +36,98 @@ func TestInstallVerbosePreservesOutputAndNamesSkippedWork(t *testing.T) {
 			t.Errorf("stderr did not contain %q:\n%s", line, &stderr)
 		}
 	}
+}
+
+func TestInstallVerboseShowsStartWhileClaudeChildRuns(t *testing.T) {
+	withNoExtensions(t)
+	dir := t.TempDir()
+	readyPath := filepath.Join(dir, "ready")
+	releasePath := filepath.Join(dir, "release")
+	if out, err := exec.Command("/usr/bin/mkfifo", readyPath, releasePath).CombinedOutput(); err != nil {
+		t.Fatalf("create child handshake pipes: %v: %s", err, out)
+	}
+	ready, err := os.OpenFile(readyPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
+	release, err := os.OpenFile(releasePath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release.Close()
+	stderr, err := os.Create(filepath.Join(dir, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+
+	stub := `#!/bin/sh
+case "$*" in
+  'plugin list --json') printf '[]\n';;
+  'plugin marketplace add '*)
+    printf 1 > "$INSTALL_READY" || exit 1
+    IFS= read -r release < "$INSTALL_RELEASE" || exit 1
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("INSTALL_READY", readyPath)
+	t.Setenv("INSTALL_RELEASE", releasePath)
+
+	var code int
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		code = Run([]string{"install", "--host", "claude", "--verbose"}, io.Discard, stderr)
+	}()
+	defer func() {
+		_, _ = release.WriteString("\n")
+		<-finished
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := exec.CommandContext(ctx, "/usr/bin/head", "-c", "1", readyPath).Output(); err != nil {
+		t.Fatalf("wait for Claude marketplace child: %v", err)
+	}
+	trace, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const label = "Claude Code marketplace add"
+	if !slices.Contains(traceLines(string(trace)), "Start: "+label) {
+		t.Errorf("stderr missing Start for %s while the child is blocked:\n%s", label, trace)
+	}
+
+	const minimumChildRuntime = 25 * time.Millisecond
+	<-time.After(minimumChildRuntime)
+	if _, err := release.WriteString("\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-finished
+	trace, err = os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 {
+		t.Fatalf("install exited %d:\n%s", code, trace)
+	}
+	for _, line := range traceLines(string(trace)) {
+		if duration, ok := strings.CutPrefix(line, "Done: "+label+" ("); ok {
+			elapsed, err := time.ParseDuration(strings.TrimSuffix(duration, ")"))
+			if err != nil || elapsed < minimumChildRuntime {
+				t.Errorf("marketplace child runtime = %q, want at least %s", duration, minimumChildRuntime)
+			}
+			return
+		}
+	}
+	t.Errorf("stderr missing Done and child runtime for %s:\n%s", label, trace)
 }
 
 func TestInstallVerboseUsageDoesNotStartTiming(t *testing.T) {
