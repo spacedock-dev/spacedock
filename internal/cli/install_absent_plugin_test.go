@@ -93,6 +93,10 @@ func TestStableClaudeInstallRefreshesOnlyWhenNeeded(t *testing.T) {
 		refreshMarket, refreshCompass, refreshSubspace bool
 	}{
 		{"empty", "[]", "[]", "", false, false, false},
+		{"fresh default profile", "[]", "[]", "", false, false, false},
+		{"interrupted default profile", "[]", "[]", "", true, true, true},
+		{"relative config directory", "[]", "[]", "", true, true, true},
+		{"failed marketplace list with valid stdout", "[]", "[]", "plugin marketplace list --json", true, true, true},
 		{"bundled plugins in a fresh profile", `[{"id":"cc-plugin-privacy@builtin","scope":"user"}]`, "[]", "", false, false, false},
 		{"installed plugin named builtin", `[{"id":"cc-plugin-privacy@builtin","installPath":"/somewhere"}]`, "[]", "", true, true, true},
 		{"unknown entry", `[{}]`, "[]", "", true, true, true},
@@ -117,6 +121,26 @@ func TestStableClaudeInstallRefreshesOnlyWhenNeeded(t *testing.T) {
 			t.Setenv("CLAUDE_CODE_PLUGIN_SEED_DIR", "")
 			source, branch, marketplace := defaultMarketplaceSource, "main", "spacedock"
 			switch tc.name {
+			case "fresh default profile", "interrupted default profile":
+				t.Setenv("HOME", config)
+				if err := os.Unsetenv("CLAUDE_CONFIG_DIR"); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "interrupted default profile" {
+					if err := os.MkdirAll(filepath.Join(config, ".claude", "plugins"), 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "relative config directory":
+				cwd, err := os.Getwd()
+				if err != nil {
+					t.Fatal(err)
+				}
+				rel, err := filepath.Rel(cwd, config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("CLAUDE_CONFIG_DIR", rel)
 			case "edge on a fresh profile":
 				source, branch, marketplace = defaultMarketplaceSource+"@edge", "next", "spacedock-edge"
 			case "custom source on a fresh profile":
@@ -140,7 +164,10 @@ func TestStableClaudeInstallRefreshesOnlyWhenNeeded(t *testing.T) {
 echo "$*" >> "$CALLS"
 case "$*" in
 "plugin list --json") echo "$PLUGINS" ;;
-"plugin marketplace list --json") echo "$MARKETS" ;;
+"plugin marketplace list --json")
+    echo "$MARKETS"
+    [ "$*" != "$FAIL" ] || exit 1
+    ;;
 "$FAIL") exit 1 ;;
 esac
 `
