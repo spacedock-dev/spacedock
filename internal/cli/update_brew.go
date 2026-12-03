@@ -17,9 +17,10 @@ import (
 )
 
 type brewRepair struct {
-	ctx context.Context
-	env []string
-	dir string
+	ctx             context.Context
+	env             []string
+	dir             string
+	extensionErrors map[string]error
 }
 
 func (r brewRepair) run(name string, args ...string) (string, error) {
