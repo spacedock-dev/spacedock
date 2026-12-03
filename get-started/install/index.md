@@ -2,7 +2,7 @@
 title: "Installation"
 description: "Your agents are waiting on you. Spacedock brings you the calls that need you, keeps your agents on the goal, and lets you decide in one place."
 doc_version: "0.20.2"
-last_updated: "2026-12-03 04:28:14"
+last_updated: "2026-12-03 04:28:23"
 ---
 
 # Installation
@@ -28,6 +28,8 @@ Run `/reload-plugins` or start a new session.
 `spacedock install --host codex` copy
 
 Start a new session.
+
+Add `--verbose` to see which host operation is running and how long each operation took. The timing lines go to stderr. They cover host setup and its checks, starting after the Spacedock binary is available.
 
 ## Confirm setup
 
