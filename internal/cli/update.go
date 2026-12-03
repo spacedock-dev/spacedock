@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -125,7 +124,7 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 		ctx = context.Background()
 	}
 	brewErrors := map[string]error{}
-	repair := brewRepair{ctx: ctx, env: d.env, dir: d.dir, extensionErrors: brewErrors}
+	repair := brewRepair{ctx, d.env, d.dir}
 	var pi *piUpdate
 	handled := map[string]bool{}
 	var brewPlans []brewExtensionPlan
@@ -169,7 +168,11 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 		if brew {
 			h.err = repair.refreshCorePlugin(h.name)
 			for _, ext := range independentExtensions {
-				h.err = errors.Join(h.err, repair.refreshExtensionPlugin(h.name, ext.name))
+				err := repair.refreshExtensionPlugin(h.name, ext.name)
+				if err != nil {
+					brewErrors[ext.name] = err
+				}
+				h.err = errors.Join(h.err, err)
 			}
 		} else if d.runSelf == nil {
 			out, h.err = d.host.Install(h.name, channelMarketplaceSource(devBranch), devBranch)
@@ -196,10 +199,7 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 			d.piOps.PiRemove(piSpacedockPackageSource)
 			out, pi.err = d.piOps.PiInstall(piSpacedockPackagePin(devBranch))
 			if pi.err == nil {
-				piExtensions := slices.DeleteFunc(independentExtensions, func(ext extension) bool {
-					return brewErrors[ext.name] != nil
-				})
-				installPiExtensions(d.piOps, pi.agentDir, stdout, piExtensions)
+				installBrewPiExtensions(d.piOps, pi, stdout, independentExtensions, brewErrors)
 			}
 		} else if d.runSelf == nil {
 			var buf bytes.Buffer

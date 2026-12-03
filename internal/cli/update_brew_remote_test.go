@@ -243,7 +243,7 @@ func TestBrewTapAdvanceRefusesUnsafeTaps(t *testing.T) {
 			}
 			rewriteGitHubRemotes(t, map[string]string{spacedockTapRemote: publisher})
 
-			repair := brewRepair{ctx: context.Background(), env: os.Environ(), dir: root}
+			repair := brewRepair{context.Background(), os.Environ(), root}
 			got, err := repair.advanceBrewTap(tap, "main", head)
 			if tc.want == "" {
 				if err != nil || got != published || brewFixtureGit(t, tap, "rev-parse", "HEAD") != published {
@@ -278,7 +278,7 @@ func TestBrewRepairResolvesRemoteRefs(t *testing.T) {
 	rewriteGitHubRemotes(t, map[string]string{compassFixtureRemote: src})
 	pinned := strings.Repeat("c", 40)
 
-	repair := brewRepair{ctx: context.Background(), env: os.Environ(), dir: root}
+	repair := brewRepair{context.Background(), os.Environ(), root}
 	for _, tc := range []struct{ ref, want, err string }{
 		{"stable", branch, ""},
 		{"v3.0.1", tagged, ""},
@@ -329,7 +329,7 @@ func TestBrewRepairVerifiesRemoteManifestAtResolvedCommit(t *testing.T) {
 			requests := serveGitHubRaw(t, map[string]string{"example-fixture/compass": src})
 			entry := repairEntry{Version: "3.0.1", Repo: "example-fixture/compass", Path: "compass", Ref: "stable"}
 
-			repair := brewRepair{ctx: context.Background(), env: os.Environ(), dir: root}
+			repair := brewRepair{context.Background(), os.Environ(), root}
 			fingerprint, err := repair.verifyRepairManifest(entry, "", tc.host, "compass")
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {

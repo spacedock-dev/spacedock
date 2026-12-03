@@ -277,12 +277,7 @@ func (r brewRepair) localCoreIsCurrent(host, installedVersion string) bool {
 	return false
 }
 
-func (r brewRepair) refreshExtensionPlugin(host, name string) (refreshErr error) {
-	defer func() {
-		if refreshErr != nil {
-			r.extensionErrors[name] = refreshErr
-		}
-	}()
+func (r brewRepair) refreshExtensionPlugin(host, name string) error {
 	id := extensionPluginID(name)
 	piece, err := r.readHostPiece(host, id)
 	if err != nil {
