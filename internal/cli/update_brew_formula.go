@@ -13,6 +13,7 @@ import (
 
 const spacedockTap = "spacedock-dev/tap"
 const compassFormula = spacedockTap + "/compass"
+const subspaceFormula = spacedockTap + "/subspace-beta"
 const spacedockTapRemote = "https://github.com/spacedock-dev/homebrew-tap"
 
 type brewFormulaInfo struct {
@@ -112,7 +113,7 @@ type brewFormulaPlan struct {
 }
 
 func (r brewRepair) prepareBrewFormula(ext extension, program, target string) (brewFormulaPlan, error) {
-	if ext.homebrewFormula != compassFormula {
+	if ext.homebrewFormula != compassFormula && ext.homebrewFormula != subspaceFormula {
 		return brewFormulaPlan{}, fmt.Errorf("automatic formula upgrades are unavailable for %s. Verify the formula manually", ext.homebrewFormula)
 	}
 	tap, err := r.brew("--repo", spacedockTap)
@@ -137,7 +138,7 @@ func (r brewRepair) prepareBrewFormula(ext extension, program, target string) (b
 	}
 	linked := info.LinkedKeg
 	if info.Versions.Stable != target {
-		if err := repairCanAdvance("the Homebrew Compass catalog", info.Versions.Stable, target); err != nil {
+		if err := repairCanAdvance(ext.name, "the Homebrew "+ext.name+" catalog", info.Versions.Stable, target); err != nil {
 			return brewFormulaPlan{}, err
 		}
 		current, err = r.advanceBrewTap(tap, branch, current)
@@ -172,7 +173,7 @@ func (p brewFormulaPlan) checkInfo(info brewFormulaInfo, target string) error {
 	if info.Versions.Stable != target {
 		return fmt.Errorf("Homebrew offers %s %s. Retry after it offers %s", info.FullName, info.Versions.Stable, target)
 	}
-	if info.RecipePath != "Formula/compass.rb" ||
+	if info.RecipePath != "Formula/"+info.Name+".rb" ||
 		p.recipeHash == "" || info.RecipeHash.SHA256 != p.recipeHash ||
 		info.LinkedKeg != p.linked || !info.Outdated || len(info.Bottle) != 0 ||
 		p.archiveSHA == "" || info.URLs.Stable.Checksum != p.archiveSHA {

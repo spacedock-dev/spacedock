@@ -38,8 +38,8 @@ type extension struct {
 // extensions lists the extensions Spacedock installs. install.sh holds the matching
 // EXTRAS rows, and the two must name the same programs.
 var extensions = []extension{
-	{name: "subspace", program: "spacedock-review", piTitle: "Subspace", homebrewFormula: "spacedock-dev/tap/subspace-beta", check: reviewChoiceCheck},
-	{name: "compass", program: "spacedock-compass", tree: true, homebrewFormula: "spacedock-dev/tap/compass", afterUpdate: []string{
+	{name: "subspace", program: "spacedock-review", piTitle: "Subspace", homebrewFormula: subspaceFormula, check: reviewChoiceCheck},
+	{name: "compass", program: "spacedock-compass", tree: true, homebrewFormula: compassFormula, afterUpdate: []string{
 		"A Compass dashboard that already runs keeps its old version until you restart it:",
 		"  spacedock compass --port 4553 --stop && spacedock compass --port 4553 --daemon",
 	}},

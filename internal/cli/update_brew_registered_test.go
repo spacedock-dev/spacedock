@@ -11,8 +11,15 @@ import (
 )
 
 func TestBrewUpdateRefreshesOnlySelectedPluginFromRegisteredGitMarketplace(t *testing.T) {
-	for _, name := range []string{"published tag", "dirty Claude snapshot"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, installed string
+		dirtyClaude     bool
+	}{
+		{"published tag", "1.0.0", false},
+		{"installed Subspace beta", "1.1.0-beta.1", false},
+		{"dirty Claude snapshot", "1.0.0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := stageBrewRepair(t, "spacedock", "3.0.1", "3.0.1", "")
 			if err := os.Remove(filepath.Join(root, "bin", "spacedock-compass")); err != nil {
 				t.Fatal(err)
@@ -53,16 +60,16 @@ func TestBrewUpdateRefreshesOnlySelectedPluginFromRegisteredGitMarketplace(t *te
 				dir := paths[host]
 				runGit(root, "clone", "-q", "--depth=1", "https://github.com/example-fixture/market.git", dir)
 				mustWrite(t, filepath.Join(root, host+"-registered"), dir)
-				mustWrite(t, filepath.Join(root, host+"-subspace"), "1.0.0")
+				mustWrite(t, filepath.Join(root, host+"-subspace"), tc.installed)
 			}
-			if name == "dirty Claude snapshot" {
+			if tc.dirtyClaude {
 				mustWrite(t, filepath.Join(paths["claude"], "local-notes"), "preserve")
 			}
 			writeListing("1.1.0")
 			runGit(publisher, "add", listing)
 			runGit(publisher, "commit", "-qm", "Publish the new tag")
 
-			if name == "dirty Claude snapshot" {
+			if tc.dirtyClaude {
 				out := runBrewRepairFixture(t, root, 1)
 				if !strings.Contains(out, "marketplace snapshot has local changes") {
 					t.Fatalf("missing reason for refusing the dirty checkout:\n%s", out)

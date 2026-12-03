@@ -168,7 +168,9 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 		if brew {
 			h.err = repair.refreshCorePlugin(h.name)
 			for _, ext := range independentExtensions {
-				h.err = errors.Join(h.err, repair.refreshExtensionPlugin(h.name, ext.name))
+				if !handled[ext.name] {
+					h.err = errors.Join(h.err, repair.refreshExtensionPlugin(h.name, ext.name))
+				}
 			}
 		} else if d.runSelf == nil {
 			out, h.err = d.host.Install(h.name, channelMarketplaceSource(devBranch), devBranch)
@@ -232,7 +234,8 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 	printUpdateChanges(stdout, before, after, before.brewCask, hosts, pi)
 	var unresolved []mixedExtension
 	for _, m := range after.mixed {
-		if !handled[m.name] {
+		// Homebrew repair plans verify Claude Code and Codex. Pi uses its own package readback.
+		if !handled[m.name] || m.host == "Pi" {
 			unresolved = append(unresolved, m)
 		}
 	}
