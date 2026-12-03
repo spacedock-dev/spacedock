@@ -181,13 +181,18 @@ transitive dependency on a fresh install.
 When Spacedock installs its own plugin, it also installs
 `NAME@spacedock` for each extension. Those plugins come from the `spacedock`
 marketplace (`spacedock-dev/marketplace`, branch `main`) whatever Spacedock's
-channel, and Spacedock adds that marketplace when it is missing and refreshes it
-first. Spacedock's own plugin keeps its channel marketplace. Before each companion
-install it removes `NAME@spacedock-edge`, the copy an earlier edge listing installed,
-so a machine ends with one copy. Each companion step may fail without failing
-Spacedock's. Claude Code does nothing when you install a
-plugin that is already installed, so Spacedock runs `plugin update` after each
-companion install. A companion that fails both steps is named in the output.
+channel. Spacedock's own plugin keeps its channel marketplace. Spacedock adds the
+companion marketplace when needed. A verified fresh stable Claude profile uses
+the newly added catalog and skips the marketplace refresh. Other Claude installs
+refresh the companion marketplace before installing companions.
+
+Before each companion install it removes `NAME@spacedock-edge`, the copy an
+earlier edge listing installed, so a machine ends with one copy. Each companion
+step may fail without failing Spacedock's own install. Claude Code leaves an
+already installed plugin at its current version, so Spacedock normally runs
+`plugin update` after each companion install. On a verified fresh stable profile,
+Spacedock runs `plugin update` for a companion only if its install fails. A
+companion that fails both steps is named in the output.
 
 Codex gets the same plugins on the same channels. `spacedock install --host codex`
 adds the `spacedock` marketplace, refreshes it, removes `NAME@spacedock-edge` and

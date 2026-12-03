@@ -429,6 +429,7 @@ type installStep struct {
 	tolerateExit bool
 	reportExit   bool
 	ifInstalled  string
+	afterFailure bool // run only if the preceding command failed
 }
 
 // retiredRouteAID is the retired route-A plugin id from round 1's collapse (the
@@ -454,13 +455,13 @@ const retiredRouteAID = "spacedock-edge@spacedock"
 // already-current source. No stable stderr shape separates those cases from a real
 // failure. An absent sibling alone gives two different non-zero shapes. The pinning
 // steps stay fail-fast, because they report a broken install.
-func installArgvSequence(source, devBranch string) []installStep {
+func installArgvSequence(source, devBranch string, fresh bool) []installStep {
 	id := channelPluginID(devBranch)
 	steps := []installStep{
 		uninstallStep("other-channel Spacedock", "spacedock@"+otherChannelMarketplace(devBranch)),
 		uninstallStep("retired Spacedock", retiredRouteAID),
 		{operation: "marketplace add", argv: []string{"plugin", "marketplace", "add", source}},
-		{operation: "marketplace refresh", argv: []string{"plugin", "marketplace", "update", channelMarketplace(devBranch)}, tolerateExit: true},
+		{operation: "marketplace refresh", argv: []string{"plugin", "marketplace", "update", channelMarketplace(devBranch)}, tolerateExit: true, afterFailure: fresh},
 		uninstallStep("current-channel Spacedock", id),
 		{operation: "Spacedock plugin install", argv: []string{"plugin", "install", id}},
 	}
@@ -476,7 +477,7 @@ func installArgvSequence(source, devBranch string) []installStep {
 		steps = append(steps,
 			uninstallStep(ext.name+" edge", edgeCopyID(ext.name)),
 			installStep{operation: ext.name + " plugin install", argv: []string{"plugin", "install", extID}, tolerateExit: true},
-			installStep{operation: ext.name + " plugin update", argv: []string{"plugin", "update", extID}, tolerateExit: true, reportExit: true},
+			installStep{operation: ext.name + " plugin update", argv: []string{"plugin", "update", extID}, tolerateExit: true, reportExit: true, afterFailure: fresh},
 		)
 	}
 	return steps
@@ -598,11 +599,14 @@ func (e execHost) Install(host, source, devBranch string) (string, error) {
 	var installed map[string]bool
 	switch host {
 	case "claude":
-		steps = installArgvSequence(source, devBranch)
 		list := e.installProgress.start("List Claude Code user plugins before install")
+		var builtinsOnly bool
 		var err error
-		installed, err = claudeUserPluginIDs(host)
+		installed, builtinsOnly, err = claudeUserPluginIDs(host)
 		list.end(err, true)
+		// A previously registered catalog can be stale even when it has no installed plugins.
+		fresh := builtinsOnly && devBranch == "main" && source == defaultMarketplaceSource && e.claudeHasNoMarketplaces(host)
+		steps = installArgvSequence(source, devBranch, fresh)
 	case "codex":
 		steps = codexInstallArgvSequence(source, devBranch)
 	default:
@@ -613,23 +617,63 @@ func (e execHost) Install(host, source, devBranch string) (string, error) {
 
 // claudeUserPluginIDs lists the ids installed at user scope, where `plugin uninstall`
 // acts. A plugin whose marketplace listing is gone is still listed, with an errors
-// field. It returns nil when the inventory cannot be read.
-func claudeUserPluginIDs(host string) (map[string]bool, error) {
+// field. The second result is true if every scope contains only bundled plugins.
+// An unreadable inventory returns nil, false, and an error.
+func claudeUserPluginIDs(host string) (map[string]bool, bool, error) {
 	out, err := exec.Command(host, "plugin", "list", "--json").Output()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var entries []pluginListEntry
 	if err := json.Unmarshal(out, &entries); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if entries == nil {
+		return nil, false, fmt.Errorf("Claude Code plugin inventory is null")
 	}
 	ids := map[string]bool{}
+	builtinsOnly := true
 	for _, e := range entries {
+		// Claude includes its bundled plugins even in a brand-new profile.
+		if !strings.HasSuffix(e.ID, "@builtin") || e.InstallPath != "" {
+			builtinsOnly = false
+		}
 		if e.Scope == "" || e.Scope == "user" {
 			ids[e.ID] = true
 		}
 	}
-	return ids, nil
+	return ids, builtinsOnly, nil
+}
+
+func (e execHost) claudeHasNoMarketplaces(host string) bool {
+	// An interrupted install may leave caches or a checkout without a registration.
+	if os.Getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR") != "" || os.Getenv("CLAUDE_CODE_PLUGIN_SEED_DIR") != "" {
+		return false
+	}
+	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	if config == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		config = filepath.Join(home, ".claude")
+	}
+	if !filepath.IsAbs(config) {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(config, "plugins")); !os.IsNotExist(err) {
+		return false
+	}
+	list := e.installProgress.start("List Claude Code marketplaces before install")
+	out, err := exec.Command(host, "plugin", "marketplace", "list", "--json").Output()
+	if err != nil {
+		list.end(err, true)
+		return false
+	}
+	var markets []json.RawMessage
+	err = json.Unmarshal(out, &markets)
+	list.end(err, true)
+	return err == nil && markets != nil && len(markets) == 0
 }
 
 // InstallCodexLocalPluginDir shells the codex `--plugin-dir` dev-install
@@ -646,15 +690,21 @@ func (e execHost) InstallCodexLocalPluginDir(source string) (string, error) {
 // Shared by Install and InstallCodexLocalPluginDir so the loop is written once.
 func (e execHost) runInstallSteps(host string, steps []installStep, installed map[string]bool) (string, error) {
 	var sb strings.Builder
+	var previousErr error
 	for _, step := range steps {
 		label := hostTitle(host) + " " + step.operation
 		if installed != nil && step.ifInstalled != "" && !installed[step.ifInstalled] {
 			e.installProgress.skip(label, "not installed at user scope")
 			continue
 		}
+		if step.afterFailure && previousErr == nil {
+			e.installProgress.skip(label, "preceding command succeeded")
+			continue
+		}
 		operation := e.installProgress.start(label)
 		cmd := exec.Command(host, step.argv...)
 		out, err := cmd.CombinedOutput()
+		previousErr = err
 		operation.end(err, step.tolerateExit)
 		sb.Write(out)
 		if err != nil {

@@ -374,9 +374,13 @@ func TestInstallVerboseTracesEachClaudeInstallStep(t *testing.T) {
 }
 
 func TestInstallVerboseTracesAFailFastClaudeStep(t *testing.T) {
+	savedBranch := devBranch
+	devBranch = "main"
+	t.Cleanup(func() { devBranch = savedBranch })
 	dir := t.TempDir()
 	script := "#!/bin/sh\ncase \"$*\" in\n" +
 		"\"plugin list --json\") echo '[]' ;;\n" +
+		"\"plugin marketplace list --json\") echo '[]' ;;\n" +
 		"\"plugin marketplace add \"*) echo 'marketplace unreachable' >&2; exit 3 ;;\n" +
 		"esac\nexit 0\n"
 	mustWrite(t, filepath.Join(dir, "claude"), script)
@@ -385,6 +389,9 @@ func TestInstallVerboseTracesAFailFastClaudeStep(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", "")
+	t.Setenv("CLAUDE_CODE_PLUGIN_SEED_DIR", "")
 	var stdout, stderr bytes.Buffer
 	code := runInstallCommand(context.Background(), []string{"--verbose", "--host", "claude"}, os.Environ(), t.TempDir(), &stdout, &stderr, fixedStepClock())
 
@@ -392,10 +399,11 @@ func TestInstallVerboseTracesAFailFastClaudeStep(t *testing.T) {
 		t.Fatalf("install exited %d, want 1:\n%s", code, &stderr)
 	}
 	assertTraceInOrder(t, stderr.String(), []string{
+		"Done: List Claude Code marketplaces before install (0.125s)",
 		"Skipped: Claude Code retired Spacedock plugin removal (not installed at user scope)",
 		"Start: Claude Code marketplace add",
 		"Failed: Claude Code marketplace add (0.125s; child exit 3)",
-		"Total: 0.875s (exit 1)",
+		"Total: 1.125s (exit 1)",
 	})
 	if strings.Contains(stderr.String(), "marketplace refresh") {
 		t.Errorf("the install continued past a fail-fast step:\n%s", &stderr)
