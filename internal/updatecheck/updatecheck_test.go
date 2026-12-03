@@ -126,13 +126,61 @@ func TestLatestAnswers(t *testing.T) {
 	}
 }
 
+func TestLatestEdgeSelectsHighestPublishedVersion(t *testing.T) {
+	const firstPage = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=1"
+	const secondPage = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=2"
+	dateOrdered := `[{"tag_name":"v0.28.1","body":"` + strings.Repeat("x", maxAnswer) + `"},{"tag_name":"v0.29.0-pre0","prerelease":true}]`
+	fullPage := `[{"tag_name":"v0.29.0-pre0","prerelease":true}` + strings.Repeat(`,{"tag_name":"v0.28.1"}`, 99) + `]`
+	for _, tc := range []struct {
+		name, first, second, want string
+	}{
+		{"higher version published earlier", dateOrdered, "", "0.29.0-pre0"},
+		{"numeric prerelease and draft filtering", `[{"tag_name":"v0.29.0-pre2"},{"tag_name":"v1.0.0","draft":true},{"tag_name":"v0.29.0-pre10"},{"tag_name":"nightly"}]`, "", "0.29.0-pre10"},
+		{"stable wins on a later page", fullPage, `[{"tag_name":"v0.29.0"}]`, "0.29.0"},
+		{"empty last page", fullPage, `[]`, "0.29.0-pre0"},
+		{"failed later page suppresses the hint", fullPage, `unavailable`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var secondPageRequested bool
+			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
+				var body string
+				switch r.URL.String() {
+				case "https://spacedock.md/latest-release/spacedock?prerelease=1":
+					res.StatusCode = http.StatusFound
+					res.Header.Set("Location", edgeAPI)
+				case edgeAPI:
+					body = `[{"tag_name":"v0.28.1"}]`
+				case firstPage:
+					body = tc.first
+				case secondPage:
+					secondPageRequested = true
+					body = tc.second
+					if body == "unavailable" {
+						res.StatusCode = http.StatusServiceUnavailable
+					}
+				default:
+					t.Fatalf("unexpected request to %s", r.URL)
+				}
+				res.Body = io.NopCloser(strings.NewReader(body))
+				return res, nil
+			})}
+			if got := Latest(context.Background(), client, "edge", "test"); got != tc.want {
+				t.Fatalf("version=%q, want %q", got, tc.want)
+			}
+			if secondPageRequested != (tc.second != "") {
+				t.Fatalf("second page requested=%t, want %t", secondPageRequested, tc.second != "")
+			}
+		})
+	}
+}
+
 func TestLatestRedirects(t *testing.T) {
 	for _, tc := range []struct {
 		channel, location, want string
 		calls                   int
 	}{
 		{"stable", stableAPI, "9.0.0", 2},
-		{"edge", edgeAPI, "9.0.0", 2},
 		{"stable", edgeAPI, "", 1},
 		{"edge", stableAPI, "", 1},
 		{"stable", loop, "", 5},
