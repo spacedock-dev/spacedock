@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-var stableRepairVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+const repairVersionCore = `(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)`
+
+var stableRepairVersion = regexp.MustCompile(`^` + repairVersionCore + `$`)
+var subspaceBetaVersion = regexp.MustCompile(`^` + repairVersionCore + `-beta\.(0|[1-9][0-9]*)$`)
 var repairGitHubRepo = regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$`)
 var repairCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 

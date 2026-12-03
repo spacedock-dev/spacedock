@@ -351,6 +351,7 @@ func TestInstallWithNoExtensionTableRowInstallsOnlySpacedock(t *testing.T) {
 // directories and logs every URL, so a run without SPACEDOCK_INSTALL_FROM stays
 // offline. STUB_ROUTE is the canned spacedock.md answer (empty fails the route);
 // STUB_API, STUB_REDIRECT and STUB_FAIL_REPO control direct lookup failures.
+// STUB_RELEASES_PAGE_2=fail fails only the second release page.
 // The stub git prints STUB_TAGS.
 func (r *extrasRun) stubCurl(osName, arch string) (log string) {
 	r.t.Helper()
@@ -365,12 +366,20 @@ func (r *extrasRun) stubCurl(osName, arch string) (log string) {
 	}
 	r.writeChecksums(r.dist)
 	body := `#!/bin/sh
-out=""; url=""
+out=""; url=""; compressed=""
 while [ $# -gt 0 ]; do
-	case "$1" in -o) out="$2"; shift ;; -A) ua="$2"; shift ;; -w) shift ;; -*) ;; *) url="$1" ;; esac
+	case "$1" in
+		-o) out="$2"; shift ;;
+		-A) ua="$2"; shift ;;
+		-w) shift ;;
+		--compressed) compressed=1 ;;
+		-*) ;;
+		*) url="$1" ;;
+	esac
 	shift
 done
 echo "$url" >> '` + log + `'
+[ -z "$compressed" ] || echo "$url" >> '` + log + `.compressed'
 repo="${url#https://api.github.com/repos/}"; repo="${repo#https://github.com/}"; repo="${repo%%/releases*}"
 case "$url" in https://spacedock.md/latest-release/*) product="${url##*/}"; repo="spacedock-dev/${product%%\?*}" ;; esac
 case "$repo" in
@@ -397,6 +406,13 @@ case "$url" in
 		printf '{"name":"spacedock","plugins":[%s{"name":"beta","version":"%s"}]}\n' "$alpha" "${STUB_LISTED_BETA:-1.0.1}" ;;
 	https://api.github.com/*)
 		[ "$STUB_API" = fail ] || [ "$repo" = "$STUB_FAIL_REPO" ] && exit 22
+		case "$url" in
+			*'?per_page=100&page=1') [ -z "${STUB_RELEASES_PAGE_1:-}" ] || { printf '%s\n' "$STUB_RELEASES_PAGE_1"; exit 0; } ;;
+			*'?per_page=100&page=2')
+				[ "$STUB_RELEASES_PAGE_2" != fail ] || exit 22
+				printf '%s\n' "${STUB_RELEASES_PAGE_2:-[]}"
+				exit 0 ;;
+		esac
 		[ "$STUB_API" != null ] || { printf '[{"tag_name":null}]\n'; exit 0; }
 		[ "$STUB_API" != traversal ] || tag='v1.2.3/../../evil'
 		printf '[{"tag_name": "%s"}]\n' "$tag" ;;

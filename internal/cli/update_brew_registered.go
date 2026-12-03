@@ -65,12 +65,12 @@ func (r brewRepair) refreshRegisteredSnapshot(host, source string, market repair
 			if err != nil || !isTaggedRepairEntry(next) || next.Repo != cached.Repo || next.Path != cached.Path {
 				return false, fmt.Errorf("the published listing does not give %s a matching release tag from its registered plugin source", name)
 			}
-			if err := repairCanAdvance("the marketplace snapshot", cached.Version, next.Version); err != nil {
+			if err := repairCanAdvance(name, "the marketplace snapshot", cached.Version, next.Version); err != nil {
 				return false, err
 			}
 			target = next
 		}
-		if err := repairCanAdvance("the installed plugin", installed, target.Version); err != nil {
+		if err := repairCanAdvance(name, "the installed plugin", installed, target.Version); err != nil {
 			return false, err
 		}
 		return cached != target, nil

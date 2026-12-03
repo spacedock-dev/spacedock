@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,8 +175,19 @@ esac
 			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0755); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := (execHost{}).Install("claude", source, branch); err != nil {
+			var trace bytes.Buffer
+			host := execHost{installProgress: &installProgress{newElapsedTrace(&trace, fixedStepClock())}}
+			if _, err := host.Install("claude", source, branch); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "subspace install fails" {
+				assertTraceInOrder(t, trace.String(), []string{
+					"Done: List Claude Code marketplaces before install (0.125s)",
+					"Skipped: Claude Code marketplace refresh (preceding command succeeded)",
+					"Warning: Claude Code subspace plugin install (0.125s; child exit 1; continuing)",
+					"Start: Claude Code subspace plugin update",
+					"Done: Claude Code subspace plugin update (0.125s)",
+				})
 			}
 			calls, err := os.ReadFile(log)
 			if err != nil {
