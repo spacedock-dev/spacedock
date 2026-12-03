@@ -6,7 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/spacedock-dev/spacedock/main/install.sh | sh
 #
 # SPACEDOCK_CHANNEL selects the release channel: `stable` (default) resolves the
-#   latest stable release and the unsuffixed asset; `edge` resolves the newest
+#   latest stable release and the unsuffixed asset; `edge` resolves the highest-version
 #   release INCLUDING prereleases and the `_edge` asset. Any other value aborts —
 #   a typo must not silently install the other channel. The resolved tag is
 #   printed to stderr before any download.
@@ -143,43 +143,60 @@ lookup_user_agent() {
 	printf '%s)\n' "$ua"
 }
 
-# is_release_tag accepts the same release-tag format as newest_tag.
+# is_release_tag accepts the same release-tag format as highest_release_tag.
 is_release_tag() {
 	printf '%s\n' "$1" | awk 'END { exit !(NR == 1 && $0 ~ /^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) }' || return 1
 	[ "$CHANNEL" != stable ] || case "$1" in *-*) return 1 ;; esac
 }
 
-# Edge responses start with a JSON array. Do not read a tag from an HTML page.
-json_release_tag() {
-	printf '%s\n' "$1" | awk '
-		!started && /^[[:space:]]*$/ { next }
-		!started { if ($0 !~ /^[[:space:]]*\[/) exit; started = 1 }
-		/"tag_name"/ { print; exit }
-	' | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'
+json_release_tags() {
+	awk '
+		/^[[:space:]]*$/ { next }
+		!started {
+			if (!sub(/^[[:space:]]*\[/, "")) exit 1
+			started = 1
+			empty = 1
+		}
+		{
+			if ($0 !~ /^[[:space:]]*\]?[[:space:]]*$/) empty = 0
+			closed = ($0 ~ /\][[:space:]]*$/)
+			line = $0
+			while (match(line, /(^|[,{])[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+				tag = substr(line, RSTART, RLENGTH)
+				line = substr(line, RSTART + RLENGTH)
+				sub(/^[^"]*"tag_name"[[:space:]]*:[[:space:]]*"/, "", tag)
+				sub(/"$/, "", tag)
+				print tag
+				found = 1
+			}
+		}
+		END { if (!closed || (!empty && !found)) exit 1 }
+	'
 }
 
-# release_tag looks up the newest release through spacedock.md.
-# Stable follows the web redirects to avoid GitHub's API limit. Edge reads JSON.
-# A failed route uses the direct GitHub lookup, then the version tag fallback.
+edge_release_tags() {
+	ert_page=1
+	while :; do
+		ert_json="$(curl -fs --compressed --connect-timeout 2 --max-time 5 \
+			"https://api.github.com/repos/$1/releases?per_page=100&page=$ert_page" 2>/dev/null)" || return 1
+		ert_tags="$(printf '%s\n' "$ert_json" | json_release_tags)" || return 1
+		printf '%s\n' "$ert_tags"
+		[ "$(printf '%s\n' "$ert_tags" | wc -l)" -ge 100 ] || return 0
+		ert_page=$((ert_page + 1))
+	done
+}
+
+# Stable follows web redirects to avoid GitHub's API limit.
+# The edge route counts the lookup, but redirects to a date-ordered list of one release.
 release_tag() {
 	rt_repo="$1"
 	rt_url="https://spacedock.md/latest-release/${rt_repo##*/}"
 	rt_tag=""
 	if [ "$CHANNEL" = edge ]; then
-		rt_json="$(curl -fsSL --connect-timeout 2 --max-time 5 --max-redirs 5 -A "$LOOKUP_USER_AGENT" \
-			-w '\n%{url_effective}' "$rt_url?prerelease=1" 2>/dev/null)" || rt_json=""
-		rt_to="${rt_json##*
-}"
-		rt_json="${rt_json%
-*}"
-		case "$rt_to" in
-			"$rt_url?prerelease=1" | "https://api.github.com/repos/$rt_repo/releases?per_page=1")
-				rt_tag="$(json_release_tag "$rt_json")" ;;
-		esac
-		is_release_tag "$rt_tag" || rt_tag=""
-		if [ -z "$rt_tag" ]; then
-			rt_json="$(curl -fs --connect-timeout 2 --max-time 5 "https://api.github.com/repos/$rt_repo/releases?per_page=1" 2>/dev/null)" || rt_json=""
-			rt_tag="$(json_release_tag "$rt_json")"
+		curl -fs --connect-timeout 2 --max-time 5 -A "$LOOKUP_USER_AGENT" \
+			"$rt_url?prerelease=1" >/dev/null 2>&1 || :
+		if rt_tags="$(edge_release_tags "$rt_repo")"; then
+			rt_tag="$(printf '%s\n' "$rt_tags" | highest_release_tag)"
 		fi
 	else
 		# Keep GET for route counting. Read headers without the release page body.
@@ -261,34 +278,38 @@ listed_tag() {
 	return 1
 }
 
-# newest_tag prints the highest vMAJOR.MINOR.PATCH[-PRERELEASE] tag of a repo,
+# highest_release_tag prints the highest vMAJOR.MINOR.PATCH[-PRERELEASE] tag,
 # skipping prereleases on stable. It ranks with a zero-padded key and a C-locale
 # sort because `sort -V` on macOS puts a release before its own prereleases.
+highest_release_tag() {
+	awk -v stable="$([ "$CHANNEL" = stable ] && echo 1 || echo 0)" '
+		function pad(s) { while (length(s) < 9) s = "0" s; return s }
+		function padruns(s,   out) {
+			out = ""
+			while (match(s, /[0-9]+/)) {
+				out = out substr(s, 1, RSTART - 1) pad(substr(s, RSTART, RLENGTH))
+				s = substr(s, RSTART + RLENGTH)
+			}
+			return out s
+		}
+		{
+			name = $0
+			if (name !~ /^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) next
+			v = substr(name, 2)
+			pre = ""
+			d = index(v, "-")
+			if (d) { pre = substr(v, d + 1); v = substr(v, 1, d - 1) }
+			if (pre != "" && stable == 1) next
+			split(v, n, ".")
+			print pad(n[1]) pad(n[2]) pad(n[3]) (pre == "" ? "1" : "0" padruns(pre)) " " name
+		}' \
+		| LC_ALL=C sort | tail -n 1 | cut -d' ' -f2
+}
+
 newest_tag() {
 	GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "https://github.com/$1.git" 2>/dev/null \
-		| awk -v stable="$([ "$CHANNEL" = stable ] && echo 1 || echo 0)" '
-			function pad(s) { while (length(s) < 9) s = "0" s; return s }
-			function padruns(s,   out) {
-				out = ""
-				while (match(s, /[0-9]+/)) {
-					out = out substr(s, 1, RSTART - 1) pad(substr(s, RSTART, RLENGTH))
-					s = substr(s, RSTART + RLENGTH)
-				}
-				return out s
-			}
-			{
-				name = $2
-				sub(/^refs\/tags\//, "", name)
-				if (name !~ /^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) next
-				v = substr(name, 2)
-				pre = ""
-				d = index(v, "-")
-				if (d) { pre = substr(v, d + 1); v = substr(v, 1, d - 1) }
-				if (pre != "" && stable == 1) next
-				split(v, n, ".")
-				print pad(n[1]) pad(n[2]) pad(n[3]) (pre == "" ? "1" : "0" padruns(pre)) " " name
-			}' \
-		| LC_ALL=C sort | tail -n 1 | cut -d' ' -f2
+		| awk '{ sub(/^refs\/tags\//, "", $2); print $2 }' \
+		| highest_release_tag
 }
 
 # asset_name builds the goreleaser archive name for a version/os/arch on the

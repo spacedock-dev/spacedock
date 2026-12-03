@@ -334,7 +334,7 @@ stamps the edge binary from the highest tag pointing at the commit (`git tag
 
 Both edge binary install paths track those prerelease tags: the `spacedock@next`
 cask, bumped on every tag including prereleases, and
-`SPACEDOCK_CHANNEL=edge … install.sh | sh`, which resolves the newest release
+`SPACEDOCK_CHANNEL=edge … install.sh | sh`, which selects the highest published version
 including prereleases and fetches that tag's `_edge` asset. The default stable
 path resolves `/releases/latest`, which excludes prereleases — so a default
 install on an edge machine lands a lower minor and aborts at first-officer boot.
