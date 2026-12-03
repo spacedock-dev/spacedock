@@ -123,11 +123,11 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	brewErrors := map[string]error{}
 	repair := brewRepair{ctx, d.env, d.dir}
 	var pi *piUpdate
 	handled := map[string]bool{}
 	var brewPlans []brewExtensionPlan
-	var brewErrors []error
 	code := 0
 	if brew {
 		endPi := progress.step("Checking which Pi packages are installed")
@@ -139,7 +139,7 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 		brewPlans = plans
 		for _, plan := range brewPlans {
 			handled[plan.ext.name] = true
-			brewErrors = append(brewErrors, repair.applyExtension(plan, source, progress))
+			brewErrors[plan.ext.name] = repair.applyExtension(plan, source, progress)
 		}
 	}
 	var independentExtensions []extension
@@ -169,7 +169,11 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 			h.err = repair.refreshCorePlugin(h.name)
 			for _, ext := range independentExtensions {
 				if !handled[ext.name] {
-					h.err = errors.Join(h.err, repair.refreshExtensionPlugin(h.name, ext.name))
+					err := repair.refreshExtensionPlugin(h.name, ext.name)
+					if err != nil {
+						brewErrors[ext.name] = err
+					}
+					h.err = errors.Join(h.err, err)
 				}
 			}
 		} else if d.runSelf == nil {
@@ -197,7 +201,7 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 			d.piOps.PiRemove(piSpacedockPackageSource)
 			out, pi.err = d.piOps.PiInstall(piSpacedockPackagePin(devBranch))
 			if pi.err == nil {
-				installPiExtensions(d.piOps, pi.agentDir, stdout, independentExtensions)
+				installBrewPiExtensions(d.piOps, pi, stdout, independentExtensions, brewErrors)
 			}
 		} else if d.runSelf == nil {
 			var buf bytes.Buffer
@@ -222,8 +226,8 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 	}
 	after := collectVersions(inputs)
 	_, piMissing := addPiPackages(&after, inputs)
-	for i, plan := range brewPlans {
-		if !repair.reportExtension(plan, brewErrors[i], stdout, stderr) {
+	for _, plan := range brewPlans {
+		if !repair.reportExtension(plan, brewErrors[plan.ext.name], stdout, stderr) {
 			code = 1
 		}
 	}
