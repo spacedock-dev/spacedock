@@ -92,7 +92,6 @@ type brewExtensionPlan struct {
 	program   string
 	entry     repairEntry
 	hosts     []brewHostPiece
-	formula   *brewFormulaPlan
 	preflight error
 }
 
@@ -106,7 +105,7 @@ func (r brewRepair) planExtensions(before versionReport) (string, []brewExtensio
 	listingRead := false
 	var plans []brewExtensionPlan
 	for _, ext := range extensions {
-		if ext.homebrewFormula != compassFormula {
+		if ext.homebrewFormula != compassFormula && ext.homebrewFormula != subspaceFormula {
 			continue
 		}
 		p := brewExtensionPlan{ext: ext}
@@ -114,6 +113,9 @@ func (r brewRepair) planExtensions(before versionReport) (string, []brewExtensio
 			if row.label == ext.name+" program" {
 				p.path, p.program = row.where, row.version
 			}
+		}
+		if ext.homebrewFormula == subspaceFormula && !repairSubspaceBeta(p, before.hosts) {
+			continue
 		}
 		if p.program == notInstalled && before.programsOptedOut {
 			continue
@@ -148,6 +150,22 @@ func (r brewRepair) planExtensions(before versionReport) (string, []brewExtensio
 	return source, plans
 }
 
+func repairSubspaceBeta(p brewExtensionPlan, hosts []hostStatus) bool {
+	if !isHomebrewPath(p.path) {
+		return false
+	}
+	if subspaceBetaVersion.MatchString(p.program) {
+		return true
+	}
+	for _, host := range hosts {
+		if host.err == nil && host.listed() && host.lookup(channelPluginID(devBranch)) != notInstalled &&
+			subspaceBetaVersion.MatchString(host.lookup(extensionPluginID(p.ext.name))) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r brewRepair) prepareExtension(p *brewExtensionPlan, listing []byte, listingErr error, source string) error {
 	if listingErr != nil {
 		return fmt.Errorf("could not read the stable marketplace listing: %w", listingErr)
@@ -158,14 +176,14 @@ func (r brewRepair) prepareExtension(p *brewExtensionPlan, listing []byte, listi
 		return err
 	}
 	target := p.entry.Version
-	if err := repairCanAdvance("program", p.program, target); err != nil {
+	if err := repairCanAdvance(p.ext.name, "program", p.program, target); err != nil {
 		return err
 	}
 	for i := range p.hosts {
 		host := &p.hosts[i]
 		piece := host.before
 		version := hostPieceVersion(piece, nil)
-		if err := repairCanAdvance(host.title+" plugin", version, target); err != nil {
+		if err := repairCanAdvance(p.ext.name, host.title+" plugin", version, target); err != nil {
 			return err
 		}
 		edgeCopy, err := r.readHostPiece(host.host, edgeCopyID(p.ext.name))
@@ -203,22 +221,14 @@ func (r brewRepair) prepareExtension(p *brewExtensionPlan, listing []byte, listi
 		}
 		return nil
 	}
-	formula, err := r.prepareBrewFormula(p.ext, p.path, target)
-	if err != nil {
-		return err
-	}
-	if p.program != formula.oldVersion {
-		return fmt.Errorf("the active program changed while preparing its formula")
-	}
-	p.formula = &formula
 	return nil
 }
 
-func repairCanAdvance(piece, installed, target string) error {
+func repairCanAdvance(name, piece, installed, target string) error {
 	if installed == notInstalled {
 		return nil
 	}
-	if !stableRepairVersion.MatchString(installed) {
+	if !stableRepairVersion.MatchString(installed) && !(name == "subspace" && subspaceBetaVersion.MatchString(installed)) {
 		return fmt.Errorf("%s reports %s, which cannot be compared to stable release %s", piece, installed, target)
 	}
 	if cmp, err := release.ComparePreVersion(installed, target); err != nil || cmp > 0 {
@@ -230,6 +240,17 @@ func repairCanAdvance(piece, installed, target string) error {
 func (r brewRepair) applyExtension(p brewExtensionPlan, source string, progress *updateProgress) error {
 	if p.preflight != nil {
 		return p.preflight
+	}
+	var formula brewFormulaPlan
+	if p.program != p.entry.Version {
+		var err error
+		formula, err = r.prepareBrewFormula(p.ext, p.path, p.entry.Version)
+		if err != nil {
+			return err
+		}
+		if p.program != formula.oldVersion {
+			return fmt.Errorf("the active program changed while preparing its formula")
+		}
 	}
 	for _, h := range p.hosts {
 		current, err := r.readHostPiece(h.host, extensionPluginID(p.ext.name))
@@ -250,9 +271,9 @@ func (r brewRepair) applyExtension(p brewExtensionPlan, source string, progress 
 			return fmt.Errorf("%s source changed during preflight", h.title)
 		}
 	}
-	if p.formula != nil {
+	if p.program != p.entry.Version {
 		end := progress.step("Upgrading the Homebrew " + p.ext.name + " formula")
-		err := r.applyBrewFormula(p.ext, p.path, p.entry.Version, *p.formula)
+		err := r.applyBrewFormula(p.ext, p.path, p.entry.Version, formula)
 		end()
 		if err != nil {
 			return err
@@ -274,10 +295,11 @@ func (r brewRepair) applyExtension(p brewExtensionPlan, source string, progress 
 }
 
 func (r brewRepair) reportExtension(p brewExtensionPlan, stepErr error, stdout, stderr io.Writer) bool {
-	path, version := extensionProgram(p.ext, r.env, envMap(r.env)["PATH"])
+	path, version := extensionProgram(p.ext, r.env, envMap(r.env)["PATH"], nil)
 	pieces := []string{"program " + version}
 	matched := version == p.entry.Version
-	kept := p.program == version && stableRepairVersion.MatchString(version)
+	kept := p.program == version && (stableRepairVersion.MatchString(version) ||
+		p.ext.name == "subspace" && subspaceBetaVersion.MatchString(version))
 	for _, h := range p.hosts {
 		piece, err := r.readHostPiece(h.host, extensionPluginID(p.ext.name))
 		got := hostPieceVersion(piece, err)

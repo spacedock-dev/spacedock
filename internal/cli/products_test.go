@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -39,7 +38,7 @@ func TestInstallSequencesEndWithSubspaceAndCompassForClaudeAndCodexOnEachChannel
 }
 
 func testInstallSequencesEndWithSubspaceAndCompass(t *testing.T, source, branch string) {
-	claude := installArgvSequence(source, branch)
+	claude := installArgvSequence(source, branch, false)
 	wantClaude := []installStep{
 		{argv: []string{"plugin", "uninstall", "subspace@spacedock-edge"}, tolerateExit: true, reportExit: true, ifInstalled: "subspace@spacedock-edge"},
 		{argv: []string{"plugin", "install", "subspace@spacedock"}, tolerateExit: true},
@@ -62,7 +61,7 @@ func testInstallSequencesEndWithSubspaceAndCompass(t *testing.T, source, branch 
 		if len(c.got) < len(c.want) {
 			t.Fatalf("%s sequence = %v, want the product steps at its end", host, c.got)
 		}
-		if got := c.got[len(c.got)-len(c.want):]; !reflect.DeepEqual(got, c.want) {
+		if got := c.got[len(c.got)-len(c.want):]; !sameInstallSteps(got, c.want) {
 			t.Errorf("%s product steps = %v, want %v", host, got, c.want)
 		}
 	}

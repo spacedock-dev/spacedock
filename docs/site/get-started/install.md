@@ -50,6 +50,10 @@ Set `SPACEDOCK_INTERNAL=1` to add `; internal`.
 
     Start a new session.
 
+Add `--verbose` to see which host operation is running and how long each operation took.
+The timing lines go to stderr. They cover host setup and its checks, starting after
+the Spacedock binary is available.
+
 <a id="3-confirm-setup"></a>
 
 ## Confirm setup

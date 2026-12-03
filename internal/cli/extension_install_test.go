@@ -27,7 +27,7 @@ func testInstallSequencesFollowEachExtension(t *testing.T, source, branch string
 	extensions = fakeExtensions()
 	defer func() { extensions = saved }()
 
-	claude := installArgvSequence(source, branch)
+	claude := installArgvSequence(source, branch, false)
 	wantClaude := []installStep{
 		{argv: []string{"plugin", "uninstall", "alpha@spacedock-edge"}, tolerateExit: true, reportExit: true, ifInstalled: "alpha@spacedock-edge"},
 		{argv: []string{"plugin", "install", "alpha@spacedock"}, tolerateExit: true},
@@ -45,7 +45,7 @@ func testInstallSequencesFollowEachExtension(t *testing.T, source, branch string
 	if len(claude) < len(wantClaude) {
 		t.Fatalf("claude sequence = %v, want the companion steps at its end", claude)
 	}
-	if got := claude[len(claude)-len(wantClaude):]; !reflect.DeepEqual(got, wantClaude) {
+	if got := claude[len(claude)-len(wantClaude):]; !sameInstallSteps(got, wantClaude) {
 		t.Errorf("claude companion steps = %v, want %v", got, wantClaude)
 	}
 
@@ -65,7 +65,7 @@ func testInstallSequencesFollowEachExtension(t *testing.T, source, branch string
 	if len(codex) < len(wantCodex) {
 		t.Fatalf("codex sequence = %v, want the companion steps at its end", codex)
 	}
-	if got := codex[len(codex)-len(wantCodex):]; !reflect.DeepEqual(got, wantCodex) {
+	if got := codex[len(codex)-len(wantCodex):]; !sameInstallSteps(got, wantCodex) {
 		t.Errorf("codex companion steps = %v, want %v", got, wantCodex)
 	}
 
@@ -94,7 +94,7 @@ func TestExtensionMarketplaceSourceOverrideReplacesOnlyTheExtensionMarketplace(t
 
 	applyMarketplaceSourceOverride([]string{"SPACEDOCK_EXTENSION_MARKETPLACE_SOURCE=/tmp/staged"})
 	var adds []string
-	for _, step := range installArgvSequence("spacedock-dev/marketplace@edge", "next") {
+	for _, step := range installArgvSequence("spacedock-dev/marketplace@edge", "next", false) {
 		if len(step.argv) == 4 && step.argv[1] == "marketplace" && step.argv[2] == "add" {
 			adds = append(adds, step.argv[3])
 		}

@@ -54,7 +54,7 @@ func piPackageCanAdvance(listing []byte, agentDir, home string, ext extension) e
 	}
 	for _, p := range l.Plugins {
 		if p.Name == ext.name && stableRepairVersion.MatchString(p.Version) {
-			return repairCanAdvance("the "+ext.name+" Pi package", installed, p.Version)
+			return repairCanAdvance(ext.name, "the "+ext.name+" Pi package", installed, p.Version)
 		}
 	}
 	return nil

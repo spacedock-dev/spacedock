@@ -73,12 +73,14 @@ func ManifestVerdict(manifestPath, host, binaryVersion string, edgeCask bool) Re
 // mismatch (too-old-binary, too-old-plugin, malformed-version) exits 1 with the
 // pinned remedy on stderr.
 func RunDoctor(manifestPath, host, binaryVersion string, edgeCask bool, stdout, stderr io.Writer) int {
-	res := ManifestVerdict(manifestPath, host, binaryVersion, edgeCask)
+	return PrintDoctorResult(ManifestVerdict(manifestPath, host, binaryVersion, edgeCask), stdout, stderr)
+}
+
+// PrintDoctorResult writes an evaluated verdict to the appropriate stream and
+// returns the doctor exit code.
+func PrintDoctorResult(res Result, stdout, stderr io.Writer) int {
 	switch res.Verdict {
-	case Compatible:
-		fmt.Fprintln(stdout, res.Message)
-		return 0
-	case NoPluginFound:
+	case Compatible, NoPluginFound:
 		fmt.Fprintln(stdout, res.Message)
 		return 0
 	default:

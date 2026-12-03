@@ -89,9 +89,9 @@ SPACEDOCK_INSTALL_SCRIPT=PATH runs that script in place of the downloaded one.
 func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 	progress := &updateProgress{plain: stderr}
 	if d.verbose {
-		zero := time.Now()
-		verboseOut := &updateLineWriter{out: stdout, zero: zero}
-		progress.trace = &updateLineWriter{out: stderr, zero: zero}
+		clock := newElapsedTrace(stderr, time.Now)
+		verboseOut := &updateLineWriter{out: stdout, clock: clock}
+		progress.trace = &updateLineWriter{out: stderr, clock: clock}
 		verboseOut.peer, progress.trace.peer = progress.trace, verboseOut
 		progress.last = []time.Time{{}}
 		stdout, stderr = verboseOut, progress.trace
@@ -168,11 +168,13 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 		if brew {
 			h.err = repair.refreshCorePlugin(h.name)
 			for _, ext := range independentExtensions {
-				err := repair.refreshExtensionPlugin(h.name, ext.name)
-				if err != nil {
-					brewErrors[ext.name] = err
+				if !handled[ext.name] {
+					err := repair.refreshExtensionPlugin(h.name, ext.name)
+					if err != nil {
+						brewErrors[ext.name] = err
+					}
+					h.err = errors.Join(h.err, err)
 				}
-				h.err = errors.Join(h.err, err)
 			}
 		} else if d.runSelf == nil {
 			out, h.err = d.host.Install(h.name, channelMarketplaceSource(devBranch), devBranch)
@@ -236,7 +238,8 @@ func runUpdate(d updateDeps, stdout, stderr io.Writer) int {
 	printUpdateChanges(stdout, before, after, before.brewCask, hosts, pi)
 	var unresolved []mixedExtension
 	for _, m := range after.mixed {
-		if !handled[m.name] {
+		// Homebrew repair plans verify Claude Code and Codex. Pi uses its own package readback.
+		if !handled[m.name] || m.host == "Pi" {
 			unresolved = append(unresolved, m)
 		}
 	}

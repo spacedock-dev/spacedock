@@ -13,7 +13,7 @@ import (
 )
 
 // execHost backs hostOps with the real host CLIs and process exec.
-type execHost struct{}
+type execHost struct{ installProgress *installProgress }
 
 var _ hostOps = execHost{}
 
@@ -424,10 +424,12 @@ func (execHost) Launch(argv []string, env []string) (int, error) {
 // co-located with the argv so the tolerance decision is visible to tests via
 // installArgvSequence rather than hidden in Install's control flow.
 type installStep struct {
+	operation    string
 	argv         []string
 	tolerateExit bool
 	reportExit   bool
 	ifInstalled  string
+	afterFailure bool // run only if the preceding command failed
 }
 
 // retiredRouteAID is the retired route-A plugin id from round 1's collapse (the
@@ -453,36 +455,36 @@ const retiredRouteAID = "spacedock-edge@spacedock"
 // already-current source. No stable stderr shape separates those cases from a real
 // failure. An absent sibling alone gives two different non-zero shapes. The pinning
 // steps stay fail-fast, because they report a broken install.
-func installArgvSequence(source, devBranch string) []installStep {
+func installArgvSequence(source, devBranch string, fresh bool) []installStep {
 	id := channelPluginID(devBranch)
 	steps := []installStep{
-		uninstallStep("spacedock@" + otherChannelMarketplace(devBranch)),
-		uninstallStep(retiredRouteAID),
-		{argv: []string{"plugin", "marketplace", "add", source}},
-		{argv: []string{"plugin", "marketplace", "update", channelMarketplace(devBranch)}, tolerateExit: true},
-		uninstallStep(id),
-		{argv: []string{"plugin", "install", id}},
+		uninstallStep("other-channel Spacedock", "spacedock@"+otherChannelMarketplace(devBranch)),
+		uninstallStep("retired Spacedock", retiredRouteAID),
+		{operation: "marketplace add", argv: []string{"plugin", "marketplace", "add", source}},
+		{operation: "marketplace refresh", argv: []string{"plugin", "marketplace", "update", channelMarketplace(devBranch)}, tolerateExit: true, afterFailure: fresh},
+		uninstallStep("current-channel Spacedock", id),
+		{operation: "Spacedock plugin install", argv: []string{"plugin", "install", id}},
 	}
 	if addsExtensionMarketplace(devBranch) {
 		steps = append(steps,
-			installStep{argv: []string{"plugin", "marketplace", "add", extensionMarketplaceSource()}, tolerateExit: true, reportExit: true},
-			installStep{argv: []string{"plugin", "marketplace", "update", extensionMarketplace}, tolerateExit: true},
+			installStep{operation: "extension marketplace add", argv: []string{"plugin", "marketplace", "add", extensionMarketplaceSource()}, tolerateExit: true, reportExit: true},
+			installStep{operation: "extension marketplace refresh", argv: []string{"plugin", "marketplace", "update", extensionMarketplace}, tolerateExit: true},
 		)
 	}
 	for _, ext := range extensions {
 		extID := extensionPluginID(ext.name)
 		// Claude's `plugin install` does nothing for an installed plugin, hence the update.
 		steps = append(steps,
-			uninstallStep(edgeCopyID(ext.name)),
-			installStep{argv: []string{"plugin", "install", extID}, tolerateExit: true},
-			installStep{argv: []string{"plugin", "update", extID}, tolerateExit: true, reportExit: true},
+			uninstallStep(ext.name+" edge", edgeCopyID(ext.name)),
+			installStep{operation: ext.name + " plugin install", argv: []string{"plugin", "install", extID}, tolerateExit: true},
+			installStep{operation: ext.name + " plugin update", argv: []string{"plugin", "update", extID}, tolerateExit: true, reportExit: true, afterFailure: fresh},
 		)
 	}
 	return steps
 }
 
-func uninstallStep(id string) installStep {
-	return installStep{argv: []string{"plugin", "uninstall", id}, tolerateExit: true, reportExit: true, ifInstalled: id}
+func uninstallStep(name, id string) installStep {
+	return installStep{operation: name + " plugin removal", argv: []string{"plugin", "uninstall", id}, tolerateExit: true, reportExit: true, ifInstalled: id}
 }
 
 // codexInstallArgvSequence is the codex analog of installArgvSequence: no step
@@ -513,25 +515,25 @@ func uninstallStep(id string) installStep {
 func codexInstallArgvSequence(source, devBranch string) []installStep {
 	id := channelPluginID(devBranch)
 	steps := []installStep{
-		{argv: []string{"plugin", "remove", "spacedock@" + otherChannelMarketplace(devBranch)}, tolerateExit: true},
-		{argv: []string{"plugin", "remove", id}, tolerateExit: true},
-		{argv: []string{"plugin", "remove", codexLocalPluginID}, tolerateExit: true},
-		{argv: []string{"plugin", "marketplace", "add", source}},
-		{argv: []string{"plugin", "marketplace", "upgrade", channelMarketplace(devBranch)}, tolerateExit: true},
-		{argv: []string{"plugin", "add", id}},
+		{operation: "other-channel Spacedock plugin removal", argv: []string{"plugin", "remove", "spacedock@" + otherChannelMarketplace(devBranch)}, tolerateExit: true},
+		{operation: "current-channel Spacedock plugin removal", argv: []string{"plugin", "remove", id}, tolerateExit: true},
+		{operation: "local Spacedock plugin removal", argv: []string{"plugin", "remove", codexLocalPluginID}, tolerateExit: true},
+		{operation: "marketplace add", argv: []string{"plugin", "marketplace", "add", source}},
+		{operation: "marketplace refresh", argv: []string{"plugin", "marketplace", "upgrade", channelMarketplace(devBranch)}, tolerateExit: true},
+		{operation: "Spacedock plugin install", argv: []string{"plugin", "add", id}},
 	}
 	if addsExtensionMarketplace(devBranch) {
 		steps = append(steps,
-			installStep{argv: []string{"plugin", "marketplace", "add", extensionMarketplaceSource()}, tolerateExit: true, reportExit: true},
-			installStep{argv: []string{"plugin", "marketplace", "upgrade", extensionMarketplace}, tolerateExit: true},
+			installStep{operation: "extension marketplace add", argv: []string{"plugin", "marketplace", "add", extensionMarketplaceSource()}, tolerateExit: true, reportExit: true},
+			installStep{operation: "extension marketplace refresh", argv: []string{"plugin", "marketplace", "upgrade", extensionMarketplace}, tolerateExit: true},
 		)
 	}
 	// Codex's `plugin add` on an installed plugin moves it to the listing's version,
 	// so the same step installs and updates.
 	for _, ext := range extensions {
 		steps = append(steps,
-			installStep{argv: []string{"plugin", "remove", edgeCopyID(ext.name)}, tolerateExit: true},
-			installStep{argv: []string{"plugin", "add", extensionPluginID(ext.name)}, tolerateExit: true, reportExit: true},
+			installStep{operation: ext.name + " edge plugin removal", argv: []string{"plugin", "remove", edgeCopyID(ext.name)}, tolerateExit: true},
+			installStep{operation: ext.name + " plugin install", argv: []string{"plugin", "add", extensionPluginID(ext.name)}, tolerateExit: true, reportExit: true},
 		)
 	}
 	return steps
@@ -574,12 +576,12 @@ func edgeCopyID(name string) string {
 // add/upgrade/install under the local name.
 func codexPluginDirInstallArgvSequence(source string) []installStep {
 	return []installStep{
-		{argv: []string{"plugin", "remove", "spacedock@spacedock"}, tolerateExit: true},
-		{argv: []string{"plugin", "remove", "spacedock@spacedock-edge"}, tolerateExit: true},
-		{argv: []string{"plugin", "remove", codexLocalPluginID}, tolerateExit: true},
-		{argv: []string{"plugin", "marketplace", "add", source}},
-		{argv: []string{"plugin", "marketplace", "upgrade", codexLocalMarketplaceName}, tolerateExit: true},
-		{argv: []string{"plugin", "add", codexLocalPluginID}},
+		{operation: "stable Spacedock plugin removal", argv: []string{"plugin", "remove", "spacedock@spacedock"}, tolerateExit: true},
+		{operation: "edge Spacedock plugin removal", argv: []string{"plugin", "remove", "spacedock@spacedock-edge"}, tolerateExit: true},
+		{operation: "local Spacedock plugin removal", argv: []string{"plugin", "remove", codexLocalPluginID}, tolerateExit: true},
+		{operation: "marketplace add", argv: []string{"plugin", "marketplace", "add", source}},
+		{operation: "local marketplace refresh", argv: []string{"plugin", "marketplace", "upgrade", codexLocalMarketplaceName}, tolerateExit: true},
+		{operation: "local Spacedock plugin install", argv: []string{"plugin", "add", codexLocalPluginID}},
 	}
 }
 
@@ -592,70 +594,118 @@ func codexPluginDirInstallArgvSequence(source string) []installStep {
 // already-current case are appended to combined output and the loop continues);
 // the pinning steps (marketplace add, plugin install/add) are fail-fast and
 // surface real install failures.
-func (execHost) Install(host, source, devBranch string) (string, error) {
+func (e execHost) Install(host, source, devBranch string) (string, error) {
 	var steps []installStep
+	var installed map[string]bool
 	switch host {
 	case "claude":
-		steps = skipAbsentPlugins(installArgvSequence(source, devBranch), claudeUserPluginIDs(host))
+		list := e.installProgress.start("List Claude Code user plugins before install")
+		var builtinsOnly bool
+		var err error
+		installed, builtinsOnly, err = claudeUserPluginIDs(host)
+		list.end(err, true)
+		// A previously registered catalog can be stale even when it has no installed plugins.
+		fresh := builtinsOnly && devBranch == "main" && source == defaultMarketplaceSource && e.claudeHasNoMarketplaces(host)
+		steps = installArgvSequence(source, devBranch, fresh)
 	case "codex":
 		steps = codexInstallArgvSequence(source, devBranch)
 	default:
 		return "", fmt.Errorf("programmatic install is supported for claude and codex, not %q", host)
 	}
-	return runInstallSteps(host, steps)
+	return e.runInstallSteps(host, steps, installed)
 }
 
 // claudeUserPluginIDs lists the ids installed at user scope, where `plugin uninstall`
 // acts. A plugin whose marketplace listing is gone is still listed, with an errors
-// field. It returns nil when the inventory cannot be read.
-func claudeUserPluginIDs(host string) map[string]bool {
+// field. The second result is true if every scope contains only bundled plugins.
+// An unreadable inventory returns nil, false, and an error.
+func claudeUserPluginIDs(host string) (map[string]bool, bool, error) {
 	out, err := exec.Command(host, "plugin", "list", "--json").Output()
 	if err != nil {
-		return nil
+		return nil, false, err
 	}
 	var entries []pluginListEntry
-	if json.Unmarshal(out, &entries) != nil {
-		return nil
+	if err := json.Unmarshal(out, &entries); err != nil {
+		return nil, false, err
+	}
+	if entries == nil {
+		return nil, false, fmt.Errorf("Claude Code plugin inventory is null")
 	}
 	ids := map[string]bool{}
+	builtinsOnly := true
 	for _, e := range entries {
+		// Claude includes its bundled plugins even in a brand-new profile.
+		if !strings.HasSuffix(e.ID, "@builtin") || e.InstallPath != "" {
+			builtinsOnly = false
+		}
 		if e.Scope == "" || e.Scope == "user" {
 			ids[e.ID] = true
 		}
 	}
-	return ids
+	return ids, builtinsOnly, nil
 }
 
-func skipAbsentPlugins(steps []installStep, installed map[string]bool) []installStep {
-	if installed == nil {
-		return steps
+func (e execHost) claudeHasNoMarketplaces(host string) bool {
+	// An interrupted install may leave caches or a checkout without a registration.
+	if os.Getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR") != "" || os.Getenv("CLAUDE_CODE_PLUGIN_SEED_DIR") != "" {
+		return false
 	}
-	var kept []installStep
-	for _, step := range steps {
-		if step.ifInstalled == "" || installed[step.ifInstalled] {
-			kept = append(kept, step)
+	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	if config == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
 		}
+		config = filepath.Join(home, ".claude")
 	}
-	return kept
+	if !filepath.IsAbs(config) {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(config, "plugins")); !os.IsNotExist(err) {
+		return false
+	}
+	list := e.installProgress.start("List Claude Code marketplaces before install")
+	out, err := exec.Command(host, "plugin", "marketplace", "list", "--json").Output()
+	if err != nil {
+		list.end(err, true)
+		return false
+	}
+	var markets []json.RawMessage
+	err = json.Unmarshal(out, &markets)
+	list.end(err, true)
+	return err == nil && markets != nil && len(markets) == 0
 }
 
 // InstallCodexLocalPluginDir shells the codex `--plugin-dir` dev-install
 // sequence (codexPluginDirInstallArgvSequence) against source — the persistent
 // local marketplace WriteCodexLocalMarketplace builds — returning combined
 // output.
-func (execHost) InstallCodexLocalPluginDir(source string) (string, error) {
-	return runInstallSteps("codex", codexPluginDirInstallArgvSequence(source))
+func (e execHost) InstallCodexLocalPluginDir(source string) (string, error) {
+	return e.runInstallSteps("codex", codexPluginDirInstallArgvSequence(source), nil)
 }
 
 // runInstallSteps shells argv steps against host in order, tolerating a
 // tolerateExit step's non-zero exit (appended to combined output, loop
 // continues) and returning a wrapped error on a fail-fast step's non-zero exit.
 // Shared by Install and InstallCodexLocalPluginDir so the loop is written once.
-func runInstallSteps(host string, steps []installStep) (string, error) {
+func (e execHost) runInstallSteps(host string, steps []installStep, installed map[string]bool) (string, error) {
 	var sb strings.Builder
+	var previousErr error
 	for _, step := range steps {
+		label := hostTitle(host) + " " + step.operation
+		if installed != nil && step.ifInstalled != "" && !installed[step.ifInstalled] {
+			e.installProgress.skip(label, "not installed at user scope")
+			continue
+		}
+		if step.afterFailure && previousErr == nil {
+			e.installProgress.skip(label, "preceding command succeeded")
+			continue
+		}
+		operation := e.installProgress.start(label)
 		cmd := exec.Command(host, step.argv...)
 		out, err := cmd.CombinedOutput()
+		previousErr = err
+		operation.end(err, step.tolerateExit)
 		sb.Write(out)
 		if err != nil {
 			if step.tolerateExit {
