@@ -2,7 +2,7 @@
 title: "Supported sandboxes"
 description: "Your agents are waiting on you. Spacedock brings you the calls that need you, keeps your agents on the goal, and lets you decide in one place."
 doc_version: "0.20.2"
-last_updated: "2026-12-02 08:41:09"
+last_updated: "2026-12-03 04:28:14"
 ---
 
 # Supported sandboxes
