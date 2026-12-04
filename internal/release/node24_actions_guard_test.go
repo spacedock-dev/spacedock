@@ -3,8 +3,6 @@
 package release
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -56,33 +54,6 @@ func parseWorkflowActionPins(file, content string) []actionPin {
 		}
 	}
 	return pins
-}
-
-// readWorkflowFiles returns the path + text of every `.github/workflows/*.yml`
-// file, the full set the deprecation guard must cover.
-func readWorkflowFiles(t *testing.T) map[string]string {
-	t.Helper()
-	dir := filepath.Join("..", "..", ".github", "workflows")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := map[string]string{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yml") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[e.Name()] = string(data)
-	}
-	if len(files) == 0 {
-		t.Fatalf("no .github/workflows/*.yml files found under %s", dir)
-	}
-	return files
 }
 
 // belowNode24Minimum returns the pins in the given set that are pinned below

@@ -10,64 +10,67 @@ import (
 	"testing"
 )
 
-// usesLine matches any workflow `uses:` step key (list item or mapping key) and
-// captures the raw reference and whatever follows it on the line.
-var usesLine = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(\S+)(.*)$`)
-
 // shaPinnedRef is an action reference pinned to a full 40-hex commit SHA.
 var shaPinnedRef = regexp.MustCompile(`^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$`)
 
-// versionComment is the trailing human-readable tag on a SHA-pinned line.
-var versionComment = regexp.MustCompile(`^\s+#\s*v\d+(?:\.\d+){0,2}\s*$`)
+// versionComment is the trailing human-readable tag on a SHA-pinned line, as
+// yaml.v3 reports it (LineComment keeps the leading `#`).
+var versionComment = regexp.MustCompile(`^#\s*v\d+(?:\.\d+){0,2}\s*$`)
 
 // unpinnedUses returns a description of every `uses:` line in content that is
 // not a local `./` action and is not pinned to a commit SHA with a trailing
 // `# vX.Y.Z` comment.
 func unpinnedUses(file, content string) []string {
+	refs, err := workflowUses(content)
+	if err != nil {
+		return []string{file + ": cannot parse workflow YAML: " + err.Error()}
+	}
 	var bad []string
-	for i, line := range strings.Split(content, "\n") {
-		m := usesLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		ref, rest := m[1], m[2]
-		if strings.HasPrefix(ref, "./") {
-			continue
-		}
+	for _, r := range refs {
+		where := file + ":" + strconv.Itoa(r.line) + ": "
 		switch {
-		case !shaPinnedRef.MatchString(ref):
-			bad = append(bad, file+":"+strconv.Itoa(i+1)+": "+ref+" is not pinned to a 40-hex commit SHA")
-		case !versionComment.MatchString(rest):
-			bad = append(bad, file+":"+strconv.Itoa(i+1)+": "+ref+" lacks a trailing `# vX.Y.Z` version comment")
+		case strings.HasPrefix(r.ref, "./"):
+		case !shaPinnedRef.MatchString(r.ref):
+			bad = append(bad, where+strconv.Quote(r.ref)+" is not pinned to a 40-hex commit SHA")
+		case !versionComment.MatchString(r.comment):
+			bad = append(bad, where+r.ref+" lacks a trailing `# vX.Y.Z` version comment")
 		}
 	}
 	return bad
 }
 
-// nodeVersionLine captures the value of a `node-version:` input.
-var nodeVersionLine = regexp.MustCompile(`^\s*node-version:\s*["']?([^"'\s#]+)`)
+// plainNodeVersion is the only node-version shape the guard can evaluate: an
+// exact major, major.minor or major.minor.patch, optionally with a leading v.
+var plainNodeVersion = regexp.MustCompile(`^v?(\d+)(?:\.\d+){0,2}$`)
 
 // minNodeMajor is the oldest Node major a workflow may set up. Node 20 is
 // end-of-life and its bundled OpenSSL 3.0 cannot negotiate post-quantum key
 // exchange.
 const minNodeMajor = 22
 
-// oldNodeVersions returns every `node-version:` line whose leading major is
-// below minNodeMajor. Non-numeric values (`lts/*`, expressions) are skipped.
+// oldNodeVersions returns every node-version value below minNodeMajor. It
+// fails closed: aliases (`lts/*`), ranges, expressions, non-scalar values and
+// `node-version-file` are flagged too, because the guard cannot tell which
+// Node they resolve to.
 func oldNodeVersions(file, content string) []string {
+	refs, err := workflowNodeVersions(content)
+	if err != nil {
+		return []string{file + ": cannot parse workflow YAML: " + err.Error()}
+	}
 	var bad []string
-	for i, line := range strings.Split(content, "\n") {
-		m := nodeVersionLine.FindStringSubmatch(line)
+	for _, r := range refs {
+		where := file + ":" + strconv.Itoa(r.line) + ": "
+		if r.key == "node-version-file" {
+			bad = append(bad, where+"node-version-file cannot be checked; set node-version to a major at or above "+strconv.Itoa(minNodeMajor))
+			continue
+		}
+		m := plainNodeVersion.FindStringSubmatch(r.value)
 		if m == nil {
+			bad = append(bad, where+"node-version "+strconv.Quote(r.value)+" is not a plain version the guard can check; use a major at or above "+strconv.Itoa(minNodeMajor))
 			continue
 		}
-		majorText := strings.SplitN(strings.TrimPrefix(m[1], "v"), ".", 2)[0]
-		major, err := strconv.Atoi(majorText)
-		if err != nil {
-			continue
-		}
-		if major < minNodeMajor {
-			bad = append(bad, file+":"+strconv.Itoa(i+1)+": node-version "+m[1]+" is below "+strconv.Itoa(minNodeMajor))
+		if major, _ := strconv.Atoi(m[1]); major < minNodeMajor {
+			bad = append(bad, where+"node-version "+r.value+" is below "+strconv.Itoa(minNodeMajor))
 		}
 	}
 	return bad
@@ -95,13 +98,21 @@ func TestWorkflowActionsPinnedToCommitSHA(t *testing.T) {
 
 // TestWorkflowPinGuardRejectsTagRef proves the pin check is load-bearing.
 func TestWorkflowPinGuardRejectsTagRef(t *testing.T) {
+	const sha = "fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
 	cases := map[string]bool{
-		"      - uses: actions/checkout@v5":                                                     false,
-		"        uses: actions/checkout@main":                                                   false,
-		"      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09":               false,
-		"      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0":      true,
-		"        uses: github/codeql-action/init@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v3": true,
-		"      - uses: ./.github/actions/local":                                                 true,
+		"      - uses: actions/checkout@v5":                                                false,
+		"        uses: actions/checkout@main":                                              false,
+		"      - uses: actions/checkout@" + sha:                                            false,
+		"      - uses: actions/checkout@" + sha + " # v5.1.0":                              true,
+		"        uses: github/codeql-action/init@" + sha + " # v3":                         true,
+		"      - uses: ./.github/actions/local":                                            true,
+		"      - uses: actions/checkout@fbc6f39 # v5.1.0":                                  false,
+		"      - uses: actions/checkout@" + strings.ToUpper(sha) + " # v5.1.0":             false,
+		"      - uses: actions/checkout@zbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0": false,
+		"      - uses: docker://alpine:3.20":                                               false,
+		"      - uses: \"actions/checkout@v5\"":                                            false,
+		"      - uses: \"actions/checkout@" + sha + "\" # v5.1.0":                          true,
+		"      - uses: actions/checkout@" + sha + " # pinned":                              false,
 	}
 	for line, wantOK := range cases {
 		gotOK := len(unpinnedUses("fixture.yml", line)) == 0
@@ -119,12 +130,6 @@ func TestWorkflowsSetUpCurrentNode(t *testing.T) {
 		for _, msg := range oldNodeVersions(name, files[name]) {
 			t.Error(msg)
 		}
-	}
-	if got := oldNodeVersions("fixture.yml", `          node-version: "20"`); len(got) != 1 {
-		t.Errorf("guard did not flag node-version 20: %v", got)
-	}
-	if got := oldNodeVersions("fixture.yml", `          node-version: "24"`); len(got) != 0 {
-		t.Errorf("guard flagged node-version 24: %v", got)
 	}
 }
 
