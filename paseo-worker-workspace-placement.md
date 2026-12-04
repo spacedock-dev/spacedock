@@ -2,7 +2,7 @@
 title: Paseo workers run in a workspace chosen by their stage, not by the first matching directory
 status: ideation
 source: "CL, 2026-12-04: the binding's find-or-create matches any workspace with the repo root as cwd; a sprint driver's workers belong in its own workspace; a granted ideation prototype belongs in its own worktree"
-started:
+started: 2026-12-04T23:09:11Z
 completed:
 verdict:
 score:
