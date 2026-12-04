@@ -2,7 +2,7 @@
 title: "Workflows & entities"
 description: "Your agents are waiting on you. Spacedock brings you the calls that need you, keeps your agents on the goal, and lets you decide in one place."
 doc_version: "0.20.2"
-last_updated: "2026-12-04 08:56:26"
+last_updated: "2026-12-04 22:24:40"
 ---
 
 # Workflows and entities
