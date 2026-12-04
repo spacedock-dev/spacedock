@@ -2,7 +2,7 @@
 title: Split-root dispatch does not depend on a reachable remote
 status: ideation
 source: "CL, 2026-12-04: field finding from another project's split-root dev workflow (Spacedock 0.29.0-pre1+dev from main 0799f8490)"
-started:
+started: 2026-12-04T23:20:06Z
 completed:
 verdict:
 score:
