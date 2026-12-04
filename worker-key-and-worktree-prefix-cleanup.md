@@ -1,6 +1,6 @@
 ---
 title: Retire worker_key and the spacedock-ensign- worktree prefix
-status: ideation
+status: implementation
 source: "CL, 2026-12-04: worker names went semantic in fe0fe4401 but worktree paths and the worker_key doc did not"
 started: 2026-12-04T22:39:41Z
 completed:
@@ -55,7 +55,7 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
               application:
                 target-stage: implementation
-                state: pending
+                state: consumed
 ---
 
 Worktrees are named after their task, the way workers already are, so `.worktrees/` reads as a list of tasks and no code or skill text carries the retired `worker_key` concept.
