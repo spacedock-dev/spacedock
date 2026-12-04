@@ -1,8 +1,9 @@
 //go:build go1.26
 
-// The constraint above is load-bearing: it raises this file's language version so
-// the package still compiles, and this test fails with a clear message, if go.mod's
-// go directive is reverted below the ML-KEM APIs. Do not remove it.
+// The constraint above keeps `go vet` clean if go.mod's go directive is reverted
+// below 1.26 (stdversion flags the ML-KEM APIs otherwise). It also drops this
+// file on a pre-1.26 toolchain, where TestShippedBinaryKeepsPostQuantumKeyExchange
+// is the guard that still fails.
 
 package updatecheck
 
