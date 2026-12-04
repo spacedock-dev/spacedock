@@ -1,6 +1,6 @@
 ---
 title: Split-root dispatch does not depend on a reachable remote
-status: backlog
+status: ideation
 source: "CL, 2026-12-04: field finding from another project's split-root dev workflow (Spacedock 0.29.0-pre1+dev from main 0799f8490)"
 started:
 completed:
@@ -34,7 +34,7 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
               application:
                 target-stage: ideation
-                state: pending
+                state: consumed
 ---
 
 A first officer on a split-root workflow can record gates and dispatch workers when the state branch cannot be published: on an offline host, in a repository with no remote, or under a no-push policy. Publication is attempted and reported, and never blocks dispatch.
