@@ -2,7 +2,7 @@
 title: Retire worker_key and the spacedock-ensign- worktree prefix
 status: ideation
 source: "CL, 2026-12-04: worker names went semantic in fe0fe4401 but worktree paths and the worker_key doc did not"
-started:
+started: 2026-12-04T22:39:41Z
 completed:
 verdict:
 score:
