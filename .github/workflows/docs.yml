@@ -1,8 +1,8 @@
-# Builds the MkDocs Material docs site with `--strict` and publishes it to GitHub
-# Pages. The strict build runs on every PR as a check so a broken nav entry or
-# internal link fails before merge; on push to the stable branch (main) the built
-# site is pushed directly to the gh-pages branch, which GitHub Pages serves as a
-# classic branch-served site (no GitHub Pages deploy-API / Actions source needed).
+# Strict MkDocs build check. Builds the MkDocs Material docs site with `--strict`
+# on every PR and every push to main, so a broken nav entry or internal link
+# fails before (or right after) merge. Nothing is published from here: the site
+# at spacedock.md/docs is built and deployed by the spacedock-dev/landing
+# repository, which vendors this repository's docs.
 name: docs
 
 on:
@@ -13,25 +13,22 @@ on:
     branches:
       - main
 
-# Allow only one concurrent deployment; do not cancel an in-progress run so a
-# deploy completes before the next starts.
+# One build check per ref; a newer push supersedes an in-progress run.
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # Strict build. Runs on PRs and pushes alike, so the same gate that protects
-  # merges also produces the site pushed to gh-pages on main.
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
@@ -40,13 +37,3 @@ jobs:
 
       - name: Build the site (strict)
         run: mkdocs build --strict
-
-      # Publish only on push to the stable branch. PRs run the build gate above
-      # but never publish.
-      - name: Publish to gh-pages
-        if: github.ref == 'refs/heads/main'
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./site
-          publish_branch: gh-pages
