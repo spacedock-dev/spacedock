@@ -11,6 +11,30 @@ issue:
 pr:
 mod-block:
 id: pg0rzafy5htxakrp2wve9fve
+gates:
+    version: 1
+    records:
+        - id: gate:pg0rzafy5htxakrp2wve9fve:backlog
+          stage: backlog
+          attempts:
+            - id: gate-attempt:pg0rzafy5htxakrp2wve9fve-backlog-1
+              briefing:
+                id: briefing:pg0rzafy5htxakrp2wve9fve:backlog:attempt-1:revision-1
+                digest: sha256:cf053d0880d87b952371d4e43225b8772a5923786a4184d258dc2160da1d3cce
+                room-ref: '@review/backlog/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:pg0rzafy5htxakrp2wve9fve:backlog:1
+                briefing: briefing:pg0rzafy5htxakrp2wve9fve:backlog:attempt-1:revision-1
+                by: person:captain
+                at: "2026-12-04T22:39:10.781362Z"
+                decision: approve
+                reason: |-
+                    Approve backlog: CL said to dispatch it to ideation on Antigravity gemini-4-neon through the Paseo path.
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: ideation
+                state: pending
 ---
 
 Worktrees are named after their task, the way workers already are, so `.worktrees/` reads as a list of tasks and no code or skill text carries the retired `worker_key` concept.

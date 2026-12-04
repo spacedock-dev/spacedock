@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:pg0rzafy5htxakrp2wve9fve:backlog:attempt-1:revision-1",
+  "question": "Approve this backlog task for ideation?",
+  "artifacts": [
+    {
+      "id": "artifact:pg0rzafy5htxakrp2wve9fve:backlog:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/d05bde4d3fa66190a245d5117fc943823ea30a4c/worker-key-and-worktree-prefix-cleanup.md",
+      "rev": "sha256:b78c0abe016c4e469f6eca3944af86823350aacd42d2bcc7f73cda33e60a9497",
+      "mediaType": "text/markdown",
+      "summary": "Backlog gate. Filed by the first officer on CL's word, 2026-12-04; CL asked for ideation on Antigravity gemini-4-neon through the Paseo path."
+    }
+  ]
+}
