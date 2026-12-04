@@ -38,9 +38,9 @@ When the goreleaser job finishes, three jobs run in parallel:
   below). It also runs when the goreleaser job failed after the upload, since
   the Release is public by then. The cask and `stable` are live before this
   attestation exists, so a fresh release can be briefly unverifiable;
-- `edge-advance` (only if goreleaser succeeded), on a latest-line stable tag, auto-cuts a `vX.(Y+1).0-pre0`
-  prerelease tag so the edge binary catches up to the new release line within
-  minutes (see "Advancing the Edge Line" below);
+- `edge-advance` (only if goreleaser succeeded), on a latest-line stable tag,
+  auto-cuts a `vX.(Y+1).0-pre0` prerelease tag so the edge binary catches up to
+  the new release line within minutes (see "Advancing the Edge Line" below);
 - `journey-ledger` (only if goreleaser succeeded) uploads the journey cost
   ledger when a Runtime Live E2E run is available.
 
@@ -431,11 +431,19 @@ them.
   because `release.yml` has no manual trigger.
 - **The digest check failed:** do not re-run. A published asset differs from
   what goreleaser built; treat it as an incident.
-- **The goreleaser job failed after publishing** (at the stamp or the `stable`
-  push): recover by hand as before, and do not `gh run rerun --failed` it, since
-  goreleaser would collide with the existing Release (HTTP 422). `attest`
-  already ran for that release, because it starts whenever the archives were
-  uploaded.
+- **The goreleaser job failed after publishing:** recover by hand as before, and
+  never `gh run rerun --failed` it, since goreleaser would collide with the
+  existing Release (HTTP 422). What happened to attestation depends on where it
+  failed:
+  - At the stamp or the `stable` push: the archives were already uploaded, so
+    `attest` ran for that release.
+  - Inside the goreleaser step itself (for example the cask push, after the
+    Release was published) or at the upload step: nothing was uploaded, so
+    `attest` was skipped and the release stays unattested.
+  - If `attest` also failed in that run, re-run only that job:
+    `gh run rerun <run-id> --job <job-id>`, using the attest job's
+    `databaseId` from `gh run view <run-id> --json jobs`. Never use `--failed`
+    here; it would re-run goreleaser too.
 
 A release left without attestation must say so in its release notes.
 
