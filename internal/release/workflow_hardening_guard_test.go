@@ -44,6 +44,35 @@ func unpinnedUses(file, content string) []string {
 	return bad
 }
 
+// nodeVersionLine captures the value of a `node-version:` input.
+var nodeVersionLine = regexp.MustCompile(`^\s*node-version:\s*["']?([^"'\s#]+)`)
+
+// minNodeMajor is the oldest Node major a workflow may set up. Node 20 is
+// end-of-life and its bundled OpenSSL 3.0 cannot negotiate post-quantum key
+// exchange.
+const minNodeMajor = 22
+
+// oldNodeVersions returns every `node-version:` line whose leading major is
+// below minNodeMajor. Non-numeric values (`lts/*`, expressions) are skipped.
+func oldNodeVersions(file, content string) []string {
+	var bad []string
+	for i, line := range strings.Split(content, "\n") {
+		m := nodeVersionLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		majorText := strings.SplitN(strings.TrimPrefix(m[1], "v"), ".", 2)[0]
+		major, err := strconv.Atoi(majorText)
+		if err != nil {
+			continue
+		}
+		if major < minNodeMajor {
+			bad = append(bad, file+":"+strconv.Itoa(i+1)+": node-version "+m[1]+" is below "+strconv.Itoa(minNodeMajor))
+		}
+	}
+	return bad
+}
+
 func sortedWorkflowNames(files map[string]string) []string {
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -79,6 +108,23 @@ func TestWorkflowPinGuardRejectsTagRef(t *testing.T) {
 		if gotOK != wantOK {
 			t.Errorf("%q: pinned=%v, want %v", line, gotOK, wantOK)
 		}
+	}
+}
+
+// TestWorkflowsSetUpCurrentNode fails if any workflow sets up an end-of-life
+// Node major.
+func TestWorkflowsSetUpCurrentNode(t *testing.T) {
+	files := readWorkflowFiles(t)
+	for _, name := range sortedWorkflowNames(files) {
+		for _, msg := range oldNodeVersions(name, files[name]) {
+			t.Error(msg)
+		}
+	}
+	if got := oldNodeVersions("fixture.yml", `          node-version: "20"`); len(got) != 1 {
+		t.Errorf("guard did not flag node-version 20: %v", got)
+	}
+	if got := oldNodeVersions("fixture.yml", `          node-version: "24"`); len(got) != 0 {
+		t.Errorf("guard flagged node-version 24: %v", got)
 	}
 }
 
