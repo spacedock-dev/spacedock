@@ -1,6 +1,6 @@
 ---
 title: Paseo workers run in a workspace chosen by their stage, not by the first matching directory
-status: backlog
+status: ideation
 source: "CL, 2026-12-04: the binding's find-or-create matches any workspace with the repo root as cwd; a sprint driver's workers belong in its own workspace; a granted ideation prototype belongs in its own worktree"
 started:
 completed:
@@ -35,7 +35,7 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
               application:
                 target-stage: ideation
-                state: pending
+                state: consumed
 ---
 
 A first officer that dispatches through Paseo puts each worker in a predictable workspace: the dispatching first officer's own workspace for a stage without a worktree, and a separate hidden workspace for a worktree. Two first officers working in the same repository, for example a project first officer and one driving a sprint, never place workers in each other's workspaces.
