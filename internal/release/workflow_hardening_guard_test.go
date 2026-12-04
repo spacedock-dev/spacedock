@@ -4,6 +4,8 @@ package release
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -310,5 +312,50 @@ func TestDocsReadOnlyGuardRejects(t *testing.T) {
 		if got := docsWorkflowViolations(content); len(got) != 0 {
 			t.Errorf("%s: flagged: %v", name, got)
 		}
+	}
+}
+
+// TestDependabotUpdatesGitHubActions: the SHA pins only stay current if
+// Dependabot proposes the bumps, so its github-actions entry must not vanish.
+func TestDependabotUpdatesGitHubActions(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "dependabot.yml"))
+	if err != nil {
+		t.Fatalf("read .github/dependabot.yml: %v", err)
+	}
+	var cfg struct {
+		Version int `yaml:"version"`
+		Updates []struct {
+			Ecosystem string `yaml:"package-ecosystem"`
+			Directory string `yaml:"directory"`
+			Schedule  struct {
+				Interval string `yaml:"interval"`
+			} `yaml:"schedule"`
+			Groups map[string]any `yaml:"groups"`
+		} `yaml:"updates"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("parse .github/dependabot.yml: %v", err)
+	}
+	if cfg.Version != 2 {
+		t.Errorf("dependabot.yml version = %d, want 2", cfg.Version)
+	}
+	found := false
+	for _, u := range cfg.Updates {
+		if u.Ecosystem != "github-actions" {
+			continue
+		}
+		found = true
+		if u.Directory != "/" {
+			t.Errorf("github-actions directory = %q, want \"/\"", u.Directory)
+		}
+		if u.Schedule.Interval == "" {
+			t.Error("github-actions entry has no schedule interval")
+		}
+		if len(u.Groups) == 0 {
+			t.Error("github-actions entry has no group, so each action bump opens its own PR")
+		}
+	}
+	if !found {
+		t.Error("dependabot.yml has no github-actions update entry")
 	}
 }
