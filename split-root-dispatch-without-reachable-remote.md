@@ -11,6 +11,30 @@ issue:
 pr:
 mod-block:
 id: d2pn0fdrrkzmk94q7q4twsdv
+gates:
+    version: 1
+    records:
+        - id: gate:d2pn0fdrrkzmk94q7q4twsdv:backlog
+          stage: backlog
+          attempts:
+            - id: gate-attempt:d2pn0fdrrkzmk94q7q4twsdv-backlog-1
+              briefing:
+                id: briefing:d2pn0fdrrkzmk94q7q4twsdv:backlog:attempt-1:revision-1
+                digest: sha256:492f245cf83a7443587db990c4ed8cef578cc1ea7a681b3c4921356d389ebb82
+                room-ref: '@review/backlog/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:d2pn0fdrrkzmk94q7q4twsdv:backlog:1
+                briefing: briefing:d2pn0fdrrkzmk94q7q4twsdv:backlog:attempt-1:revision-1
+                by: person:captain
+                at: "2026-12-04T23:19:58.652201Z"
+                decision: approve
+                reason: |-
+                    Approve backlog: CL said "file and dispatch" for this finding.
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: ideation
+                state: pending
 ---
 
 A first officer on a split-root workflow can record gates and dispatch workers when the state branch cannot be published: on an offline host, in a repository with no remote, or under a no-push policy. Publication is attempted and reported, and never blocks dispatch.

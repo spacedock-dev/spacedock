@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:d2pn0fdrrkzmk94q7q4twsdv:backlog:attempt-1:revision-1",
+  "question": "Approve this backlog task for ideation?",
+  "artifacts": [
+    {
+      "id": "artifact:d2pn0fdrrkzmk94q7q4twsdv:backlog:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/649114c879f4ff0b4b070dca2363021f0af862f4/split-root-dispatch-without-reachable-remote.md",
+      "rev": "sha256:017926384586ef822c21fd082e7c2bc77eb1c048bbd9556a9de3c7afefd6adce",
+      "mediaType": "text/markdown",
+      "summary": "Backlog gate. Filed on CL's word 2026-12-04 from a field finding: stamp and gate consume fail fatally when the state branch cannot be published, though the local write is durable."
+    }
+  ]
+}
