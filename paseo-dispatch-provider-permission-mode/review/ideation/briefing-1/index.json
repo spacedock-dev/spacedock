@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-1:revision-1",
+  "question": "Approve the ideation design for implementation, or send it back?",
+  "artifacts": [
+    {
+      "id": "artifact:22txqb0p0m3mp38br43wz4wp:ideation:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/09ea99d3a1e7dd04a9fa09e9cb39bd95422c82c9/paseo-dispatch-provider-permission-mode.md",
+      "rev": "sha256:c617a547ca77b3af84692bde2fa1c1a0aa188914905b02054f8962ca7ffb2bf6",
+      "mediaType": "text/markdown",
+      "summary": "Recommend revise: the spike proves Paseo refuses --mode bypassPermissions for pi (AGENT_CREATE_FAILED) and that omitting --mode passes. Keep the mode-selection rule and the Pi live-smoke isolation. Cut AC-3 and Recovery Matrix Row 9 (a silent mode drop was never observed; Paseo refuses invalid modes outright), cut the MCP colorTier path in favour of the CLI rule plus a three-row table, and stop Row 8 from retrying a deterministic invalid-mode refusal. Estimate drops from +190 to about +80."
+    }
+  ]
+}

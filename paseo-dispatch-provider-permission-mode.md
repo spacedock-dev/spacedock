@@ -36,6 +36,24 @@ gates:
               application:
                 target-stage: ideation
                 state: consumed
+        - id: gate:22txqb0p0m3mp38br43wz4wp:ideation
+          stage: ideation
+          attempts:
+            - id: gate-attempt:22txqb0p0m3mp38br43wz4wp-ideation-1
+              briefing:
+                id: briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-1:revision-1
+                digest: sha256:d616b4767beee4ba764e94d483b5fdc2c06c0720ae8a1a47f487ace88b590ca1
+                room-ref: '@review/ideation/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:22txqb0p0m3mp38br43wz4wp:ideation:1
+                briefing: briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-1:revision-1
+                by: person:captain
+                at: "2026-12-04T22:52:46.885305Z"
+                decision: revise
+                reason: |-
+                    Revise ideation for briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-1:revision-1 (sha256:d616b4767beee4ba764e94d483b5fdc2c06c0720ae8a1a47f487ace88b590ca1). CL: "make the rule descriptive and self-probe. i think the user should be able to override, and it should be auto mode (when applicable by harness) when there's no sandbox, and bypass mode when it's in sandbox. that's what we do in the frontdoor. and we still need bypass permission explicitly on a vm without sandbox, if that's the intention."
+                    Via: CL, direct chat with the first officer, 2026-12-04.
 ---
 
 A first officer that dispatches through Paseo starts each worker with an unattended mode that its provider actually offers, or with no mode when the provider has none, so a Pi worker starts cleanly.
