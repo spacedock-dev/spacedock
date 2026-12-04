@@ -41,51 +41,145 @@ Worktrees are named after their task, the way workers already are, so `.worktree
 
 ## Problem
 
-Workers got semantic `{slug}-{stage}` names in `fe0fe4401` (2026-09-15). The worktree path did not follow, and `worker_key` survives in four places on `main` (`72d12e19c`):
+Workers got semantic `{slug}-{stage}` names and `{slug}` branches in `fe0fe4401` (2026-09-15). The worktree path did not follow, and retired `worker_key` / legacy worker-name machinery survives in five places on `main` (`519b4d93a`):
 
-- `internal/dispatch/stamp.go:98-99`: `dispatch stamp` derives `workerKey` from the stage's agent (`spacedock:ensign` → `spacedock-ensign`) and creates `.worktrees/spacedock-ensign-{slug}`. This is the only live use.
-- `skills/first-officer/references/fo-dispatch-core.md:117` documents `worker_key` as the stem for worktree paths and for branches `{worker_key}/{slug}`. The branch half is wrong: `stamp.go:122` creates a branch named `{slug}` (for example `second-surface-gate-decisions`, in `.worktrees/spacedock-ensign-second-surface-gate-decisions`). `skills/first-officer/references/paseo-fo-dispatch.md:30` also spells out `.worktrees/spacedock-ensign-{slug}`.
-- `internal/dispatch/reconcile.go:414`: `decompose` hard-codes the `spacedock-ensign-` prefix, and only tests call it.
-- `internal/dispatch/build.go:708` `capWorkerName` and its one production caller `internal/dispatch/names.go:54` build the old `spacedock-ensign-{slug}-{stage}` names, to recognize workers named before `fe0fe4401`.
-
-13 golden files under `internal/dispatch/testdata/golden/` carry the prefix.
+- `internal/dispatch/stamp.go:94-99`: `dispatch build --stamp` derives `workerKey` from the stage's agent (`spacedock:ensign` → `spacedock-ensign`) and stamps/creates `.worktrees/spacedock-ensign-{slug}`. This is the only live producer of the `spacedock-ensign-` worktree stem.
+- `skills/first-officer/references/fo-dispatch-core.md:113-117`: `## Worker Resolution` still defines `worker_key` as the stem for worktree paths (`.worktrees/{worker_key}-{slug}`) and branches (`{worker_key}/{slug}`). The branch half has been wrong since `fe0fe4401`: `stamp.go:168` creates branch `{slug}`.
+- `skills/first-officer/references/paseo-fo-dispatch.md:30`: names `.worktrees/spacedock-ensign-{slug}` as `code_cwd` in the Safehouse sibling state-checkout guidance.
+- `internal/dispatch/reconcile.go:401-457` (`decompose`) and `internal/dispatch/reconcile.go:472-506` (`resolveSlugToken`): dead legacy parsers with zero production callers; only unit tests call them.
+- `internal/dispatch/names.go:52-55` and `internal/dispatch/build.go:32-45,707-747`: `resolveWorker` still builds legacy `spacedock-ensign-{slug}-{stage}` and `capWorkerName` candidates to recognize pre-`fe0fe4401` workers.
 
 ## Proposed approach
 
-{Ideation fills this in. Candidate: `dispatch stamp` creates `.worktrees/{slug}`; a task whose frontmatter already records `worktree:` keeps it (`stamp.go:107`), so in-flight tasks need no migration. Remove `worker_key` from the skills and state the real branch name. Delete `decompose`.}
+Pure simplification and removal; no new mechanism is introduced.
 
 **Captain decision (CL, 2026-12-04):** legacy worker-name recognition is not needed. Remove the `spacedock-ensign-` candidates from `resolveWorker` (`names.go:52-55`) and delete `capWorkerName` with its callers; a worker resolves only by its semantic `{slug}-{stage}` name.
 
+### 1. Code changes (`internal/dispatch/`)
+
+- **`internal/dispatch/stamp.go:94-99`:** Remove `subagentType`/`workerKey` derivation and set `worktreeRel := filepath.Join(".worktrees", slug)`. Keep `stamp.go:105-126` unchanged: a task whose frontmatter already records `worktree:` (including an in-flight `.worktrees/spacedock-ensign-{slug}`) keeps that path and its registered branch, while a fresh worktree stage refuses any occupied `.worktrees/{slug}` path before mutation (`stamp.go:119-121`).
+- **`internal/dispatch/names.go:44-68`:** Simplify `resolveWorker` to match only `semanticName(slug, stage)` plus `validWorkerSuffix(suffix)`. Drop the `"spacedock-ensign-" + slug + "-" + stage` literal and the three-style `capWorkerName` loop.
+- **`internal/dispatch/build.go:32-45,707-747`:** Delete `capWorkerName` and its three now-unreferenced constants (`nameAgentMaxLen`, `nameCapTarget`, `sdB32NameIDPrefixLen`).
+- **`internal/dispatch/reconcile.go:401-457,472-506`:** Delete dead `decompose` and `resolveSlugToken`. Keep `decomposeResult` (`394-399`, updating its doc comment to reference `resolveWorker`) and `isAllDigits` (`460-470`, used by `names.go:41`).
+
+### 2. Concrete skill wording changes
+
+**`skills/first-officer/references/fo-dispatch-core.md:113-117`**
+
+Before:
+```markdown
+## Worker Resolution
+
+Split worker identity into:
+- `dispatch_agent_id` — the spawn call's agent-type parameter. Default `spacedock:ensign`; a stage's `agent: {name}` overrides.
+- `worker_key` — filesystem-safe stem for worktree paths (`.worktrees/{worker_key}-{slug}`) and branches (`{worker_key}/{slug}`). Replace `:` with `-` (`spacedock:ensign` → `spacedock-ensign`); a bare name without a namespace equals `dispatch_agent_id`.
+```
+
+After:
+```markdown
+## Worker Resolution
+
+- `dispatch_agent_id` — the spawn call's agent-type parameter. Default `spacedock:ensign`; a stage's `agent: {name}` overrides.
+- Worktree stages create `.worktrees/{slug}` on branch `{slug}` via `dispatch build --stamp`. A task whose frontmatter already records a `worktree:` path keeps that path and its registered branch.
+```
+
+**`skills/first-officer/references/paseo-fo-dispatch.md:30`**
+
+Before:
+```markdown
+5. **Safehouse sibling state checkout:** In split-root worktree stages under `paseo-safehouse`, the worker writes both `code_cwd` (`.worktrees/spacedock-ensign-{slug}`) and the sibling state checkout (`{workflow_dir}/.spacedock-state`). If Safehouse blocks the state-checkout write on a non-`/tmp` repo, the worker reports the exact diagnostic and stops rather than retrying silently.
+```
+
+After:
+```markdown
+5. **Safehouse sibling state checkout:** In split-root worktree stages under `paseo-safehouse`, the worker writes both `code_cwd` (`.worktrees/{slug}`) and the sibling state checkout (`{workflow_dir}/.spacedock-state`). If Safehouse blocks the state-checkout write on a non-`/tmp` repo, the worker reports the exact diagnostic and stops rather than retrying silently.
+```
+
+### 3. User-visible documentation diff
+
+None required. Every page under `docs/site/**`, `README.md`, `docs/schema/**`, `docs/runtime-support.md`, and `internal/cli/help.go` was audited; none names `.worktrees/spacedock-ensign-`, `.worktrees/{slug}`, `worker_key`, or `{worker_key}/{slug}` (`docs/site/concepts/stage-lifecycle.md:30` states generically that code stages can use separate Git worktrees).
+
+### 4. Test and fixture handling
+
+- Update `--stamp` tests (`build_stamp_test.go`, `build_paseo_host_test.go`, `internal/cli/gate_ceremony_count_test.go`) to expect `.worktrees/{slug}` for fresh stamps and add an explicit AC-2 preservation fixture.
+- Update `resolveWorker` and reconcile tests (`names_test.go`, `reconcile_test.go`, `reconcile_de_safety_test.go`, `reconcile_session_test.go`, `reconcile_trunk_test.go`, `reconcile_e_test.go`) from legacy `spacedock-ensign-` roster names to semantic `{slug}-{stage}` names, add a negative legacy-rejection check in `names_test.go`, and update ambiguity fixtures (`names_test.go:124-126`, `build_stamp_test.go:618-626`) to use a real semantic stage-boundary collision (`thing` + `thing-pre` with stages `pre-implementation` + `implementation`).
+- Delete dead-symbol tests: remove `internal/dispatch/reconcile_decompose_test.go` (moving `TestParseIncludeRoundTrip` at lines `114-137` into `reconcile_test.go`), remove `TestResolveSlugTokenSafetyProperties` (`reconcile_namecap_test.go:216-289`), and drop the stale `sdB32NameIDPrefixLen` error argument in `build_namecap_test.go:130`.
+- Leave the 11 active non-`--stamp` golden files under `internal/dispatch/testdata/golden/` and `parity_harness_test.go:103-109` untouched: they test `dispatch build` (non-`--stamp`) preserving pre-recorded legacy `worktree:` values and branches, matching `fe0fe4401`. (The 2 unreferenced `build-schemaversion-{float-2.0,int-2}.txt` goldens have zero callers repo-wide and are left out of scope.)
+
 ## Risk evidence
 
-Backlog: the citations above are on `main`. Open questions for ideation:
-1. A stage with a non-default `agent:` gets its own worktree stem today. Check whether any workflow relies on two agents holding separate worktrees for one task.
-2. `.worktrees/{slug}` can collide with a hand-made worktree of the same name. `stamp` already refuses an existing path (`stamp.go:119-121`); confirm the message is clear.
-3. Anything that globs `.worktrees/spacedock-ensign-*` (cleanup, status, Compass, docs) must be found and changed.
+**No spike needed:** this change relies solely on proven mechanisms already shipping on `main`: `stamp.go:105-126,167-172` already creates branch `{slug}`, preserves pre-recorded `entityFields["worktree"]` via `registeredWorktreeBranch`, and refuses occupied paths before mutation; `names.go:16-69` already resolves semantic `{slug}-{stage}` worker names.
+
+### Backlog open questions resolved
+
+1. **Non-default stage `agent:` worktree isolation:** No workflow relies on two agents holding separate worktrees for one task. Entity frontmatter has a single scalar `worktree:` field, `stamp.go:105-108` already reuses that path across all subsequent stages regardless of `agent:`, and `stamp.go:168` creates branch `{slug}` (not `{workerKey}/{slug}`). No workflow README or commission template in the repo declares a non-default `agent:` on a `worktree: true` stage (`skills/commission/SKILL.md:346,564` only documents optional `agent:`).
+2. **Collision with a hand-made `.worktrees/{slug}`:** `stamp.go:119-121` checks `os.Stat(worktreePath)` when `existing` is false and returns exit 1 before any frontmatter stamp or state commit with `dispatch build --stamp: worktree path "<gitRoot>/.worktrees/<slug>" already exists`. The diagnostic names the exact path and carries the `--stamp:` discriminator prefix; `TestStampRefusesWorktreePathOnWrongBranch` (`build_stamp_test.go:559-586`) already pins this refusal.
+3. **Complete `.worktrees/spacedock-ensign-` reader inventory (code, skills, docs, Compass, cleanup):**
+   - **Code — writer (to change):** `internal/dispatch/stamp.go:94-99` (only live producer).
+   - **Code — prefix-agnostic readers (verified, no change):** `internal/dispatch/stamp.go:105-118` (`registeredWorktreeBranch`), `internal/dispatch/build.go:288,414-429,527-549` (reads `entityFields["worktree"]` verbatim; checks generic `/.worktrees/` containment), `internal/dispatch/reconcile.go:785-824` (`classD` reads `rec.worktree` verbatim), `internal/status/boot.go:32-76` (`scanOrphans` reads `e.fields["worktree"]` and `git worktree list --porcelain`), `internal/status/merge.go:128,491,1010-1019,1074-1097` (cleanup command `git worktree remove %s`, branch check, and ancestor verification all read `fields["worktree"]` verbatim), `internal/status/handlers.go:583,681-686` (generic `.worktrees` and nested-`.git` prune), `internal/cli/codex_marketplace.go:15,143` (generic `.worktrees` exclude).
+   - **Code — dead/legacy worker-name readers (to change/delete):** `internal/dispatch/names.go:52-55`, `internal/dispatch/build.go:32-45,707-747`, `internal/dispatch/reconcile.go:401-457,472-506`.
+   - **Skills & mods (to change):** `skills/first-officer/references/fo-dispatch-core.md:113-117`, `skills/first-officer/references/paseo-fo-dispatch.md:30`.
+   - **Skills & mods — prefix-agnostic (verified, no change):** `skills/survey/references/queries.sql:244-246` (strips `.worktrees/<wt>/` generically; lines `101,126-127,134` match historical `/tmp/spacedock-dispatch/spacedock-ensign-*.md` filenames, not `.worktrees/`), `skills/commission/SKILL.md:269-273,560`, `skills/ensign/references/ensign-shared-core.md:36`, `skills/present-gate/SKILL.md:33`, `mods/pr-merge.md:15,17,35-119`.
+   - **Docs (verified, no change):** zero matches under `docs/site/**`, `README.md`, `docs/schema/**`, `docs/runtime-support.md`, or `internal/cli/help.go`. Historical session logs `docs/dev/_debriefs/2026-06-19-01.md:60` and `docs/dev/_handoffs/2026-06-19-layered-fo-rework.md:17` are archived point-in-time records.
+   - **Compass (`spacedock-dev/compass` `main`, verified via GitHub API):** zero `.worktrees/spacedock-ensign-` readers. `compass/skills/compass/compass_runtime/sessions.py:364-372` derives `worktree` from Git `.git`/`commondir` via `os.path.basename(checkout)` (automatically displays cleaner `{slug}`), `sessions.py:317-330` only infers `.claude/worktrees/<name>`, `frontend/src/sessions/worktree.ts:4-7` renders the string verbatim, and `compass/skills/compass/compass_runtime/spacedock.py` has zero `.worktrees` references (its `spacedock-ensign-` strings at `spacedock.py:99,134,987` are worker/dispatch-file parsers, separate from worktrees).
+   - **Tests & cleanup fixtures:** `--stamp` and reconcile test files listed in Proposed approach §4 must update; `internal/ensigncycle/shallow_boot_assert_test.go:107` already globs `.worktrees/*gate-check*` (matches `.worktrees/gate-check` unchanged); `internal/dispatch/parity_harness_test.go:104-108` and its 11 active golden files exercise pre-recorded legacy worktree pass-through and remain green.
 
 ## Out of scope
 
-Renaming or moving existing worktrees; branch naming, which is already `{slug}`; worker (agent) names.
+Renaming or moving existing worktrees on disk; branch naming (already `{slug}`); worker (agent) names (already `{slug}-{stage}`); historical debriefs, stream-jsonl captures, `skills/survey/references/queries.sql` dispatch-file transcript matching, orphaned `build-schemaversion-*.txt` goldens, and `spacedock-dev/compass` worker-name cleanup.
 
 ## Expected surface and tolerance
 
-Estimate net LOC change: {ideation}, across {M} files. Expected net negative.
+Estimate net LOC change: -317, across 18 files.
+
+- **Insertions:** ~164 lines (15 production/skill, 149 test)
+- **Deletions:** ~481 lines (178 production/skill, 303 test)
+- **Net:** -317 lines (strictly net negative; tolerance band `-400` to `-200` net LOC, `18 ± 3` files)
+- **Expected files (18):**
+  - Production & skills (6): `internal/dispatch/stamp.go` (+1/-6), `internal/dispatch/names.go` (+7/-14), `internal/dispatch/build.go` (+0/-56), `internal/dispatch/reconcile.go` (+4/-98), `skills/first-officer/references/fo-dispatch-core.md` (+2/-3), `skills/first-officer/references/paseo-fo-dispatch.md` (+1/-1).
+  - Tests (12): `internal/dispatch/reconcile_decompose_test.go` (deleted, +0/-137), `internal/dispatch/reconcile_namecap_test.go` (+0/-74), `internal/dispatch/build_stamp_test.go` (+61/-14), `internal/dispatch/build_paseo_host_test.go` (+1/-1), `internal/dispatch/names_test.go` (+22/-39), `internal/dispatch/build_namecap_test.go` (+5/-6), `internal/dispatch/reconcile_test.go` (+42/-17), `internal/dispatch/reconcile_de_safety_test.go` (+6/-6), `internal/dispatch/reconcile_session_test.go` (+4/-4), `internal/dispatch/reconcile_trunk_test.go` (+3/-3), `internal/dispatch/reconcile_e_test.go` (+1/-1), `internal/cli/gate_ceremony_count_test.go` (+4/-1).
+- **Declared observable semantic changes:**
+  - **Stored formats (`worktree:` frontmatter & filesystem path):** fresh `dispatch build --stamp` writes `worktree: .worktrees/{slug}` and creates `<gitRoot>/.worktrees/{slug}` instead of `.worktrees/spacedock-ensign-{slug}`. Pre-recorded `worktree:` values keep their existing format and path.
+  - **Runtime behavior (`dispatch reconcile` / `dispatch name`):** `resolveWorker` recognizes only semantic `{slug}-{stage}` worker names; pre-`fe0fe4401` `spacedock-ensign-{slug}-{stage}` roster handles no longer resolve to an entity (per captain decision 2026-12-04).
+  - **Unchanged semantics:** CLI command grammar and flags, branch naming (`{slug}`), semantic worker naming (`{slug}-{stage}`), gate/status mutation authority, and non-`--stamp` `dispatch build` pass-through of recorded worktrees.
 
 ## Acceptance criteria
 
 Each AC names a property of the finished entity, not a stage action, and how it is verified.
 
-**AC-1 - A fresh worktree stage creates `.worktrees/{slug}` on branch `{slug}`.**
-Verified by: a `dispatch stamp` fixture test asserting the recorded `worktree:` field, the directory and the branch. Falsifier: restoring the `workerKey` prefix in `stamp.go`.
+**AC-1 (VALUE) - A fresh worktree stage creates `.worktrees/{slug}` on branch `{slug}`.**
+Verified by: `TestStampStagesCommitsAndCreatesWorktree` (`internal/dispatch/build_stamp_test.go`), `TestBuildPaseoHostWithStampAndBareRejection` (`internal/dispatch/build_paseo_host_test.go`), and `TestGateCeremonyCollapseAC1` (`internal/cli/gate_ceremony_count_test.go`) driving `dispatch build --stamp` and asserting frontmatter `worktree == ".worktrees/<slug>"`, directory `<gitRoot>/.worktrees/<slug>` exists on branch `<slug>`, and `<gitRoot>/.worktrees/spacedock-ensign-<slug>` does not exist. Fails on today's `stamp.go` (creates `.worktrees/spacedock-ensign-<slug>`). Falsifier: restoring the `workerKey` prefix in `stamp.go`.
 
-**AC-2 - A task whose frontmatter already records a `spacedock-ensign-` worktree keeps using it.**
-Verified by: a stamp fixture with a pre-recorded `worktree: .worktrees/spacedock-ensign-{slug}`: the stage resumes there and no second worktree is created.
+**AC-2 - A task whose frontmatter already records a `spacedock-ensign-` worktree keeps using it while fresh siblings use `.worktrees/{slug}`.**
+Verified by: `TestStampPreservesLegacyWorktreePrefix` (`internal/dispatch/build_stamp_test.go`) running `dispatch build --stamp` on a pre-recorded `worktree: .worktrees/spacedock-ensign-legacy` task alongside a fresh sibling `fresh` in the same repo, asserting `legacy` retains `worktree: .worktrees/spacedock-ensign-legacy`, emits that path and its registered branch in the dispatch body, creates no `.worktrees/legacy`, and `fresh` creates `.worktrees/fresh` (no `.worktrees/spacedock-ensign-fresh`). Fails on today's `stamp.go` (stamps `fresh` with `spacedock-ensign-`, proving legacy preservation is distinct from the default). Post-change falsifier: removing `if existing { worktreeRel = entityFields["worktree"] }` in `stamp.go:106-108` or rewriting legacy `worktree:` values.
 
-**AC-3 - No production code or skill text uses `worker_key` or builds the `spacedock-ensign-` worktree stem, and the documented branch name matches the code.**
-Verified by: AC-1 and AC-2 for behaviour; the removed symbols (`decompose`, `capWorkerName`) no longer compile in, and a worker named `spacedock-ensign-{slug}-{stage}` no longer resolves to a task. No prose-grep test.
+**AC-3 - No production code or skill text uses `worker_key` or builds the `spacedock-ensign-` worktree stem, legacy `spacedock-ensign-` worker names no longer resolve, and the documented branch name matches `{slug}`.**
+Verified by: (a) `TestSemanticNames` / `TestResolveWorkerRejectsLegacyPrefix` in `internal/dispatch/names_test.go` asserting `resolveWorker` returns `ok == false` for `"spacedock-ensign-thing-implementation"`, `"spacedock-ensign-367s2zrbkm-implementation"`, and `"spacedock-ensign-001-implementation"` while resolving semantic `"thing-implementation"` (fails on today's `names.go:52-55`; falsifier: restoring any legacy candidate in `names.go`); (b) deleted symbols `decompose`, `resolveSlugToken`, and `capWorkerName` no longer compile in; (c) one-off validation grep (not a committed test) confirming zero `worker_key`/`workerKey`/`capWorkerName`/`.worktrees/spacedock-ensign` matches in production Go and `skills/`; (d) `git diff --numstat` net LOC strictly negative.
 
 ## Test plan
 
-{Ideation fills this in.}
+- **Primary proof owners (existing tests modified):**
+  - `TestStampStagesCommitsAndCreatesWorktree` + `TestSemanticPublicNames` (`internal/dispatch/build_stamp_test.go`), `TestBuildPaseoHostWithStampAndBareRejection` (`internal/dispatch/build_paseo_host_test.go`), `TestGateCeremonyCollapseAC1` (`internal/cli/gate_ceremony_count_test.go`) — AC-1 fresh worktree path `.worktrees/{slug}` and branch `{slug}`. Distinct falsifying edit: re-introducing `workerKey + "-"` in `stamp.go:99`.
+  - `TestSemanticNames` (`internal/dispatch/names_test.go`) — AC-3 semantic-only resolution and rejection of legacy `spacedock-ensign-` worker names. Distinct falsifying edit: restoring any legacy candidate in `names.go:52-55`.
+  - `TestReconcile*` (`reconcile_test.go`, `reconcile_de_safety_test.go`, `reconcile_session_test.go`, `reconcile_trunk_test.go`, `reconcile_e_test.go`, `reconcile_namecap_test.go`) — end-to-end drift classification (A–E) with semantic worker names after dropping legacy recognition. Distinct falsifying edit: breaking `resolveWorker` suffix or slug matching in `names.go`.
+  - `internal/contractlint` — structural integrity of edited `skills/first-officer/references/{fo-dispatch-core,paseo-fo-dispatch}.md`.
+- **New check added (distinct falsifying edit escapes primary owners):**
+  - `TestStampPreservesLegacyWorktreePrefix` (`internal/dispatch/build_stamp_test.go`) — AC-2 coexistence fixture. Why needed: existing `TestSemanticStampIdentity` only tests an absolute custom path (`custom-code`), and a standalone pre-recorded `.worktrees/spacedock-ensign-legacy` check passes vacuously on today's `stamp.go` because today's default equals the legacy prefix. Pairing `legacy` (pre-recorded `.worktrees/spacedock-ensign-legacy`) with `fresh` (empty `worktree:`) makes the fixture fail on today's `stamp.go` (`fresh` gets the legacy prefix) and pass after, while also catching a post-change regression that drops `if existing { worktreeRel = entityFields["worktree"] }` (`stamp.go:106-108`) without breaking AC-1.
+- **Validation commands & cost:**
+  - Deterministic (fast, seconds, local + CI): `go test ./...`, `go test ./... -race`, `gofmt -w ./cmd ./internal`, plus one-off validation grep over production Go and `skills/` pasted into the validation report (no committed prose-grep test).
+  - Live CI lanes (required on PR per Proof policy path→lane mapping because `skills/first-officer/references/fo-dispatch-core.md`, `skills/first-officer/references/paseo-fo-dispatch.md`, and `internal/dispatch/` change): standard PR live lanes green before merge; no live journey grader edits required (`shallow_boot_assert_test.go:107` already globs `.worktrees/*gate-check*`).
 
 ### Feedback Cycles
+
+## Stage Report: ideation
+
+- DONE: Find every reader of the `.worktrees/spacedock-ensign-` stem (code, skills, docs, Compass, cleanup) and record each with a file:line citation, so the design's surface is complete.
+  Audited `spacedock-v1` (code, skills, mods, docs, cleanup, tests) and `spacedock-dev/compass` (`main` via GitHub API) and recorded every writer and reader with `file:line` citations under `## Risk evidence`.
+- DONE: A test plan whose AC-1 and AC-2 behaviour fixtures each fail on today's `stamp.go` and pass after, with a net-negative LOC estimate (insertions and deletions listed separately).
+  Specified `TestStampStagesCommitsAndCreatesWorktree` (AC-1) and `TestStampPreservesLegacyWorktreePrefix` coexistence fixture (AC-2), both failing on today's `stamp.go` and passing after, with net `-317` LOC (`+164` / `-481`) across 18 files in `## Expected surface and tolerance` and `## Test plan`.
+- DONE: Concrete before/after wording for `fo-dispatch-core.md:117` and `paseo-fo-dispatch.md:30`, and the doc diff for any user-visible page that names the worktree path.
+  Recorded exact before/after diffs for `fo-dispatch-core.md:113-117` and `paseo-fo-dispatch.md:30` (AC-3) in `## Proposed approach`, and confirmed zero user-visible pages under `docs/site/**` or `README.md` name the worktree path (no doc diff needed).
+
+### Summary
+
+Completed ideation for retiring `worker_key`, switching `dispatch build --stamp` to `.worktrees/{slug}`, and removing dead/legacy `spacedock-ensign-` worker-name machinery (`resolveWorker` legacy candidates, `capWorkerName`, `decompose`, `resolveSlugToken`) per CL's 2026-12-04 decision. Verified all three backlog open questions, including a live check of `spacedock-dev/compass` (`main`) confirming zero `.worktrees/spacedock-ensign-` readers. Declared a net-negative expected surface (`-317` LOC: `+164` / `-481`, 18 files) and falsifiable AC-1/AC-2/AC-3 test plans ready for the ideation gate.
