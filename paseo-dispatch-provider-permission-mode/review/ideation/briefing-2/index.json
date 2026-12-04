@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-2:revision-1",
+  "question": "Approve the cycle-2 ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:22txqb0p0m3mp38br43wz4wp:ideation:attempt-2:revision-1:item-1",
+      "uri": "git-root://state/a1f48e2893e32c184871497ad7c2fddb0ce295bd/paseo-dispatch-provider-permission-mode.md",
+      "rev": "sha256:42790f8c44c81b55a9ab615281c7ebb7285d8af53a30a72c53340e6b08587448",
+      "mediaType": "text/markdown",
+      "summary": "Recommend approve with two conditions: name Codex's unsandboxed auto mode exactly (auto-review, the on-request analog) instead of 'auto-review or auto'; and note that an unsandboxed Codex worker in a worktree stage cannot write the sibling state checkout under its own workspace-write sandbox, so that case needs the override or the state-write change. Cycle 2 applied CL's direction: one descriptive self-probed rule (no modes -\u003e omit; override wins; sandboxed -\u003e bypass; unsandboxed -\u003e auto), Row 9 and AC-3 mismatch machinery cut, Row 8 stops on Invalid mode. +90 net across 5 files (was +190)."
+    }
+  ]
+}

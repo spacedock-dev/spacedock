@@ -54,6 +54,24 @@ gates:
                 reason: |-
                     Revise ideation for briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-1:revision-1 (sha256:d616b4767beee4ba764e94d483b5fdc2c06c0720ae8a1a47f487ace88b590ca1). CL: "make the rule descriptive and self-probe. i think the user should be able to override, and it should be auto mode (when applicable by harness) when there's no sandbox, and bypass mode when it's in sandbox. that's what we do in the frontdoor. and we still need bypass permission explicitly on a vm without sandbox, if that's the intention."
                     Via: CL, direct chat with the first officer, 2026-12-04.
+            - id: gate-attempt:22txqb0p0m3mp38br43wz4wp-ideation-2
+              briefing:
+                id: briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-2:revision-1
+                digest: sha256:162ed75cc531bd338183c9e2bc7248da5fb7a17a6c7a2a19727067d148e9af51
+                room-ref: '@review/ideation/briefing-2'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:22txqb0p0m3mp38br43wz4wp:ideation:2
+                briefing: briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-2:revision-1
+                by: person:captain
+                at: "2026-12-04T23:08:45.305791Z"
+                decision: approve
+                reason: |-
+                    Approve ideation: CL said "approve pi mode" for briefing:22txqb0p0m3mp38br43wz4wp:ideation:attempt-2:revision-1 (sha256:162ed75cc531bd338183c9e2bc7248da5fb7a17a6c7a2a19727067d148e9af51), on the first officer's recommendation with its two conditions: AC-2 names Codex's unsandboxed auto mode as auto-review; the design states that an unsandboxed Codex worker in a worktree stage cannot write the sibling state checkout.
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: implementation
+                state: pending
 ---
 
 A first officer that dispatches through Paseo probes the target provider's sandboxing and supported modes so each worker starts with the matching permission posture — bypass when sandboxed, auto when unsandboxed, no `--mode` when the provider has no modes, and captain or operator override taking precedence.
