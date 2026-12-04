@@ -2,6 +2,8 @@
 # linux arm64+amd64 tarballs, writes checksums.txt, publishes the release, and
 # bumps the homebrew-tap formula. Runs on macOS so the darwin binaries are built
 # natively (CGO_ENABLED=0, so the linux tarballs cross-compile on the same host).
+# A separate attest job then signs build provenance for those archives; nothing
+# waits on it.
 name: release
 
 on:
@@ -168,6 +170,10 @@ jobs:
   goreleaser:
     needs: e2e-gate
     runs-on: macos-latest
+    # Read by the attest job: non-empty once the built archives are captured,
+    # i.e. once the Release is public, even if a later step in this job fails.
+    outputs:
+      dist-artifact-id: ${{ steps.upload-dist.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -233,6 +239,18 @@ jobs:
           # dry-run spike); belt-and-suspenders against a future resolution change.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
 
+      # Capture the exact bytes goreleaser built and published for the attest
+      # job, BEFORE the stamp step below switches to main and runs main-HEAD code.
+      - name: Upload the release archives for attestation
+        id: upload-dist
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-dist
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+          if-no-files-found: error
+
       # AC-4: stamp the plugin manifests' `version` to the release so the host
       # plugin panel (`claude plugin list --json`) displays a version that tracks
       # the binary instead of the frozen placeholder. release.yml triggers ONLY on
@@ -294,6 +312,58 @@ jobs:
           # push, so the default GITHUB_TOKEN suffices (no cross-repo PAT, unlike the
           # homebrew-tap push).
           git push origin "$RELEASE_COMMIT:refs/heads/stable"
+
+  # Keyless build provenance for every release archive (stable, `_stable`
+  # prerelease, and `_edge`; darwin and linux; arm64 and amd64) and
+  # checksums.txt, in a job of its own: id-token never reaches goreleaser, its
+  # hooks, or the stamp step, and an attestation outage cannot block the stable
+  # push, the cask, or edge-advance. Nothing needs this job. It runs whenever
+  # goreleaser captured the archives (the Release is public), even if a later
+  # goreleaser step failed. Signed with this job's OIDC identity through
+  # Sigstore; no signing key is kept. Re-run it alone with
+  # `gh run rerun <run-id> --failed`, and verify a download per
+  # docs/releasing.md "Verify a Release".
+  attest:
+    needs: goreleaser
+    if: ${{ !cancelled() && needs.goreleaser.outputs.dist-artifact-id != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the archives goreleaser built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      # Every file to be attested must be byte-identical to the same-named asset
+      # on the published Release: attest only what users download, and nothing
+      # the Release does not carry. A mismatch is an incident; do not re-run.
+      - name: Check the archives match the published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          published="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" \
+            --jq '.assets[] | "\(.name) \(.digest)"')"
+          for f in dist/*; do
+            name="${f#dist/}"
+            want="sha256:$(sha256sum "$f" | cut -d' ' -f1)"
+            got="$(printf '%s\n' "$published" | awk -v n="$name" '$1 == n {print $2}')"
+            if [ "$got" != "$want" ]; then
+              echo "::error::${name}: release asset digest '${got:-missing}' does not match the built ${want}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Attest build provenance for the release archives
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
 
   # Auto-cuts the vX.(Y+1).0-pre0 edge prerelease on a latest-line stable tag. A
   # SIBLING of goreleaser (`needs: goreleaser`, mirroring the journey-ledger job's

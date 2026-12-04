@@ -14,6 +14,8 @@ import (
 // (revised deadline 2026-06-16) and each action's release notes, NOT from the
 // workflow files this test checks — so a pin that drops below its minimum reds.
 var node24MinMajor = map[string]int{
+	"actions/attest":               3,
+	"actions/download-artifact":    7,
 	"actions/checkout":             5,
 	"actions/setup-go":             6,
 	"actions/setup-node":           6,
@@ -31,6 +33,11 @@ var node24MinMajor = map[string]int{
 // `gh api repos/<slug>/git/ref/tags/<version>` (dereference an annotated tag
 // with `gh api repos/<slug>/git/tags/<sha>`).
 var pinnedActionSHAs = map[string]map[string]string{
+	// Both lightweight tags: `gh api repos/actions/attest/git/ref/tags/v4.2.2`
+	// and `gh api repos/actions/download-artifact/git/ref/tags/v8.0.2` return
+	// object type commit with these SHAs.
+	"actions/attest":               {"1e69f48acb82d1966a394da916b4c1698aa569d6": "v4.2.2"},
+	"actions/download-artifact":    {"9000827ccba6bdab643e8b6fd33ac0654aef8333": "v8.0.2"},
 	"actions/checkout":             {"fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09": "v5.1.0"},
 	"actions/setup-go":             {"924ae3a1cded613372ab5595356fb5720e22ba16": "v6.5.0"},
 	"actions/setup-node":           {"249970729cb0ef3589644e2896645e5dc5ba9c38": "v6.5.0"},

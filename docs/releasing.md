@@ -9,7 +9,8 @@ marketplace source.
 
 ## What the Tag Push Does
 
-`release.yml` runs one goreleaser job on `macos-latest` that:
+`release.yml` runs one goreleaser job on `macos-latest`, then a separate
+`attest` job. The goreleaser job, in order:
 
 - cross-builds darwin and linux (arm64 + amd64) tarballs plus `checksums.txt`,
   stamping `git describe --tags` into `internal/cli.Version`, for BOTH channels —
@@ -22,13 +23,29 @@ marketplace source.
 - publishes the GitHub Release with those assets;
 - updates one matching cask in `spacedock-dev/homebrew-tap` via
   `HOMEBREW_TAP_TOKEN`: final tags update `spacedock`, and prerelease tags update
-  `spacedock@next`;
+  `spacedock@next` (this and the two bullets above happen inside the one
+  goreleaser step);
+- uploads the tarballs and `checksums.txt` it built as a run artifact,
+  `release-dist`, for the `attest` job;
 - stamps the plugin manifests' `version` on `main` on a `.0` release only (a
-  patch tag does not touch `main`), then advances the stable channel ref (see
-  below).
-- on a latest-line stable tag, auto-cuts a `vX.(Y+1).0-pre0` prerelease tag so
-  the edge binary catches up to the new release line within minutes (see
-  "Advancing the Edge Line" below).
+  patch tag does not touch `main`);
+- advances the stable channel ref (see below).
+
+When the goreleaser job finishes, three jobs run in parallel:
+
+- `attest` checks every file in `release-dist` against the published release
+  asset's digest and signs build provenance for it (see "Verify a Release"
+  below). It also runs when the goreleaser job failed after the upload, since
+  the Release is public by then. The cask and `stable` are live before this
+  attestation exists, so a fresh release can be briefly unverifiable;
+- `edge-advance` (only if goreleaser succeeded), on a latest-line stable tag, auto-cuts a `vX.(Y+1).0-pre0`
+  prerelease tag so the edge binary catches up to the new release line within
+  minutes (see "Advancing the Edge Line" below);
+- `journey-ledger` (only if goreleaser succeeded) uploads the journey cost
+  ledger when a Runtime Live E2E run is available.
+
+Nothing waits on `attest`, so an attestation outage blocks neither `stable`,
+the cask, nor the edge line.
 
 The marketplace manifest no longer lives in the plugin branch. It is the
 standalone `spacedock-dev/marketplace` repo, where each channel is a branch with
@@ -367,6 +384,60 @@ not a compatibility issue.
 
 Do not send stable users to `next`. If a command or manifest uses `@next`, it is
 a dev-only path.
+
+## Verify a Release
+
+The `attest` job signs SLSA build provenance for each release tarball and for
+`checksums.txt` with `actions/attest`. Signing is keyless: the job's GitHub
+Actions OIDC identity signs through Sigstore, and no signing key is stored. The
+job is the only one in the workflow with `id-token: write`. It signs the bytes
+goreleaser built, taken from the `release-dist` run artifact, and first checks
+each file against the published release asset's digest. The attestation records
+the repository, workflow, tag, and commit that built the file.
+
+Verify a downloaded asset with the GitHub CLI. `TAG` is the release's own tag;
+for an auto-cut edge release it is that release's `vX.(Y+1).0-pre0` tag, not
+the stable tag on the same commit:
+
+```bash
+TAG=vX.Y.Z   # the release's own tag; for an auto-cut edge release, its vX.(Y+1).0-pre0 tag
+ASSET="spacedock_${TAG#v}_darwin_arm64.tar.gz"   # prerelease assets end _edge or _stable
+gh release download "$TAG" --repo spacedock-dev/spacedock --pattern "$ASSET" --pattern checksums.txt
+for f in "$ASSET" checksums.txt; do
+  gh attestation verify "$f" \
+    --repo spacedock-dev/spacedock \
+    --cert-identity "https://github.com/spacedock-dev/spacedock/.github/workflows/release.yml@refs/tags/${TAG}" \
+    --cert-oidc-issuer https://token.actions.githubusercontent.com \
+    --source-ref "refs/tags/${TAG}" \
+    --deny-self-hosted-runners
+done
+shasum -a 256 -c --ignore-missing checksums.txt
+```
+
+`--cert-identity` is an exact match on the signing workflow and tag, so an
+attestation made by another workflow or on another ref does not pass. Releases
+cut before this step landed carry no attestation, so verification fails for
+them.
+
+### When the attest job fails
+
+- **Sigstore, Rekor, the attestations API, or the artifact download failed:**
+  re-run only the failed job with `gh run rerun <run-id> --failed`. The
+  goreleaser job succeeded and nothing depends on `attest`, so only `attest`
+  runs again: it downloads the same run artifact, re-checks the digests, and
+  signs again. An extra attestation for the same digest is harmless. Do this
+  before the run artifact expires (90 days under the repository's current
+  artifact retention setting); after that the release cannot be attested,
+  because `release.yml` has no manual trigger.
+- **The digest check failed:** do not re-run. A published asset differs from
+  what goreleaser built; treat it as an incident.
+- **The goreleaser job failed after publishing** (at the stamp or the `stable`
+  push): recover by hand as before, and do not `gh run rerun --failed` it, since
+  goreleaser would collide with the existing Release (HTTP 422). `attest`
+  already ran for that release, because it starts whenever the archives were
+  uploaded.
+
+A release left without attestation must say so in its release notes.
 
 ## Notes
 
