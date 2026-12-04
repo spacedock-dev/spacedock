@@ -1,5 +1,9 @@
 //go:build go1.26
 
+// The constraint above is load-bearing: it raises this file's language version so
+// the package still compiles, and this test fails with a clear message, if go.mod's
+// go directive is reverted below the ML-KEM APIs. Do not remove it.
+
 package updatecheck
 
 import (
@@ -11,7 +15,9 @@ import (
 
 // TestDefaultTransportOffersPostQuantumKeyExchange guards the go directive in
 // go.mod: Go derives GODEBUG defaults from it, and an old directive turns off
-// the hybrid X25519MLKEM768 key exchange for every outbound TLS client.
+// the hybrid X25519MLKEM768 key exchange for every outbound TLS client. See
+// TestShippedBinaryKeepsPostQuantumKeyExchange for the main package's GODEBUG
+// defaults, which this test binary does not see.
 func TestDefaultTransportOffersPostQuantumKeyExchange(t *testing.T) {
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
