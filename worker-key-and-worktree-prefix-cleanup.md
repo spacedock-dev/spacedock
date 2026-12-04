@@ -6,7 +6,7 @@ started: 2026-12-04T22:39:41Z
 completed:
 verdict:
 score:
-worktree:
+worktree: .worktrees/spacedock-ensign-worker-key-and-worktree-prefix-cleanup
 issue:
 pr:
 mod-block:
