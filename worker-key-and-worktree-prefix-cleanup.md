@@ -204,3 +204,35 @@ Verified by: (a) `TestSemanticNames` / `TestResolveWorkerRejectsLegacyPrefix` in
 ### Summary
 
 Completed ideation for retiring `worker_key`, switching `dispatch build --stamp` to `.worktrees/{slug}`, and removing dead/legacy `spacedock-ensign-` worker-name machinery (`resolveWorker` legacy candidates, `capWorkerName`, `decompose`, `resolveSlugToken`) per CL's 2026-12-04 decision. Verified all three backlog open questions, including a live check of `spacedock-dev/compass` (`main`) confirming zero `.worktrees/spacedock-ensign-` readers. Declared a net-negative expected surface (`-317` LOC: `+164` / `-481`, 18 files) and falsifiable AC-1/AC-2/AC-3 test plans ready for the ideation gate.
+
+## Stage Report: implementation
+
+- DONE: AC-1 and AC-2 fixtures exist, each shown failing on the base commit and passing on the branch, with the commands and output in the stage report.
+  Tests-first commit `ab8a06ccd` (base production code) → `go test ./internal/dispatch -run 'TestStampStagesCommitsAndCreatesWorktree|TestStampPreservesLegacyWorktreePrefix|TestResolveWorkerRejectsLegacyPrefix|TestBuildPaseoHost...|TestSemanticPublicNames'` + `go test ./internal/cli -run TestGateCeremonyCollapseAC1` FAILED:
+  `build_stamp_test.go:105: --stamp worktree=".worktrees/spacedock-ensign-thing", want ".worktrees/thing"`;
+  `build_stamp_test.go:660: fresh worktree = ".worktrees/spacedock-ensign-fresh", want .worktrees/fresh`;
+  `build_paseo_host_test.go:121: expected stamped worktree: ... .worktrees/stamped: no such file or directory`;
+  `gate_ceremony_count_test.go:227: after: worktree = ".worktrees/spacedock-ensign-task", want ".worktrees/task"`;
+  `names_test.go:51: legacy name "spacedock-ensign-thing-implementation" resolved: {slug:thing ...ok:true}` (also `...367s2zrbkm-implementation`).
+  On `eadccd320` the same tests and all of `./internal/dispatch` pass.
+  Claim AC-1 (fresh `.worktrees/{slug}` on branch `{slug}`, no `spacedock-ensign-{slug}` dir): `TestStampStagesCommitsAndCreatesWorktree`, `TestBuildPaseoHostWithStampAndBareRejection`, `TestSemanticPublicNames`, `TestGateCeremonyCollapseAC1`; falsifier: restoring `workerKey+"-"+slug` in `stamp.go`.
+  Claim AC-2 (recorded `.worktrees/spacedock-ensign-legacy` + branch `spacedock-ensign/legacy` reused and emitted in the dispatch body, no `.worktrees/legacy`; sibling `fresh` gets `.worktrees/fresh` on `fresh`): `TestStampPreservesLegacyWorktreePrefix`; falsifiers: restoring the prefix (fresh half) or dropping `if existing { worktreeRel = entityFields["worktree"] }` (legacy half).
+  Claim AC-3a (legacy names rejected, semantic resolves): `TestResolveWorkerRejectsLegacyPrefix`; falsifier: re-adding any `spacedock-ensign-` candidate to `resolveWorker`. Ambiguity fixtures (`TestSemanticStampAmbiguityBeforeMutation`, `TestDispatchNameRefusesUnsafeIdentity/ambiguous`, `TestSemanticNames`) now use the real `thing`@`pre-implementation` vs `thing-pre`@`implementation` collision.
+- DONE: `go test ./...` and `go test ./... -race` pass on the branch, `gofmt` is clean, and `git diff --numstat` against the base shows a net LOC inside -400 to -200 across at most 21 files.
+  On `eadccd320`, `go test ./...` → exit 0 (22 ok packages), `go test ./... -race` → exit 0 (22 ok, no DATA RACE). `gofmt -l cmd internal` reports only `internal/release/runtime_live_evidence_workflow_test.go`, which is untouched and already fails gofmt on base `519b4d93a`. I left it unformatted to stay in scope. `git diff --numstat 519b4d93a..eadccd320` → +175 / -458, **net -283 across 19 files**.
+- DONE: The one-off grep for `worker_key`, `workerKey`, `capWorkerName` and `.worktrees/spacedock-ensign` over production Go and `skills/` is pasted into the stage report with zero matches.
+  `grep -rnE 'worker_key|workerKey|capWorkerName|\.worktrees/spacedock-ensign' --include='*.go' --exclude='*_test.go' cmd internal skills` plus the same pattern with `--exclude='*.go'` over `skills` → no output, **0 matches** (base `519b4d93a` via `git grep`: 15). Excluded on purpose: `skills/integration/dispatch_test.go:336`, which checks that `{worker_key}-{slug}-{stage}` is absent from skill text. That guard was kept.
+
+### Summary
+
+Two commits on `worker-key-and-worktree-prefix-cleanup`. `ab8a06ccd` adds the tests first. `eadccd320` makes the change:
+- `stamp.go` stamps `.worktrees/{slug}`.
+- `resolveWorker` matches only semantic `{slug}-{stage}` names.
+- `capWorkerName` and its three constants, `decompose` and `resolveSlugToken` are deleted, together with their tests (`reconcile_decompose_test.go` removed; `TestParseIncludeRoundTrip` moved to `reconcile_test.go`).
+- `fo-dispatch-core.md` Worker Resolution and `paseo-fo-dispatch.md` Safehouse wording follow the approved text.
+
+Differences from the estimate:
+- 19 files instead of 18. `internal/ensigncycle/shallow_boot_assert_test.go` changed only to remove a stale `worker_key` comment; the glob is unchanged.
+- `gate_ceremony_count_test.go`'s manual "before" baseline now also uses `.worktrees/{slug}` on branch `{slug}`, so the `gateCeremonyWorkerKey` constant is gone.
+- Reconcile fixtures keep their pre-recorded `.worktrees/spacedock-ensign-*` `worktree:` values (legacy pass-through), and only roster names became semantic.
+- The `skills/` diff needs the PR's live CI lanes before merge.
