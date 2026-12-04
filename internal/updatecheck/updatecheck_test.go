@@ -1,6 +1,8 @@
 package updatecheck
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"net/http"
@@ -126,13 +128,141 @@ func TestLatestAnswers(t *testing.T) {
 	}
 }
 
+func TestLatestEdgeSelectsHighestPublishedVersion(t *testing.T) {
+	const firstPage = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=1"
+	const secondPage = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=2"
+	dateOrdered := `[{"tag_name":"v0.28.1","body":"` + strings.Repeat("x", maxAnswer) + `"},{"tag_name":"v0.29.0-pre0","prerelease":true}]`
+	fullPage := `[{"tag_name":"v0.29.0-pre0","prerelease":true}` + strings.Repeat(`,{"tag_name":"v0.28.1"}`, 99) + `]`
+	for _, tc := range []struct {
+		name, first, second, want string
+	}{
+		{"higher version published earlier", dateOrdered, "", "0.29.0-pre0"},
+		{"numeric prerelease and draft filtering", `[{"tag_name":"v0.29.0-pre2"},{"tag_name":"v1.0.0","draft":true},{"tag_name":"v0.29.0-pre10"},{"tag_name":"nightly"}]`, "", "0.29.0-pre10"},
+		{"stable wins on a later page", fullPage, `[{"tag_name":"v0.29.0"}]`, "0.29.0"},
+		{"empty last page", fullPage, `[]`, "0.29.0-pre0"},
+		{"failed later page suppresses the hint", fullPage, `unavailable`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var secondPageRequested bool
+			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
+				var body string
+				switch r.URL.String() {
+				case "https://spacedock.md/latest-release/spacedock?prerelease=1":
+					if len(r.Header) != 1 || r.Header.Get("User-Agent") != "test" {
+						t.Fatalf("route request headers=%v, want only the User-Agent", r.Header)
+					}
+					res.StatusCode = http.StatusFound
+					res.Header.Set("Location", edgeAPI)
+				case firstPage:
+					requirePageHeaders(t, r)
+					body = tc.first
+				case secondPage:
+					requirePageHeaders(t, r)
+					secondPageRequested = true
+					body = tc.second
+					if body == "unavailable" {
+						res.StatusCode = http.StatusServiceUnavailable
+					}
+				default:
+					t.Fatalf("unexpected request to %s", r.URL)
+				}
+				res.Body = io.NopCloser(strings.NewReader(body))
+				return res, nil
+			})}
+			if got := Latest(context.Background(), client, "edge", "test"); got != tc.want {
+				t.Fatalf("version=%q, want %q", got, tc.want)
+			}
+			if secondPageRequested != (tc.second != "") {
+				t.Fatalf("second page requested=%t, want %t", secondPageRequested, tc.second != "")
+			}
+		})
+	}
+}
+
+// The page requests ask for gzip; the route request keeps sending only the User-Agent.
+func requirePageHeaders(t *testing.T, r *http.Request) {
+	t.Helper()
+	if len(r.Header) != 2 || r.Header.Get("User-Agent") != "test" || r.Header.Get("Accept-Encoding") != "gzip" {
+		t.Fatalf("page request headers=%v, want the User-Agent and Accept-Encoding: gzip", r.Header)
+	}
+}
+
+func gzipped(t *testing.T, body string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+// Setting Accept-Encoding by hand turns off the transport's decompression, so
+// the edge lookup decodes gzip pages itself and caps the decoded size.
+func TestLatestEdgeDecodesGzipPages(t *testing.T) {
+	const firstPage = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=1"
+	const secondPage = "https://api.github.com/repos/spacedock-dev/spacedock/releases?per_page=100&page=2"
+	fullPage := `[{"tag_name":"v0.29.0-pre0","prerelease":true}` + strings.Repeat(`,{"tag_name":"v0.28.1"}`, 99) + `]`
+	valid := gzipped(t, `[{"tag_name":"v0.28.1"},{"tag_name":"v0.29.0-pre1","prerelease":true}]`)
+	type page struct{ encoding, body string }
+	for _, tc := range []struct {
+		name          string
+		first, second page
+		want          string
+	}{
+		{"gzip page", page{"gzip", valid}, page{}, "0.29.0-pre1"},
+		{"gzip encoding names are case-insensitive", page{" GZIP ", valid}, page{}, "0.29.0-pre1"},
+		{"gzip and identity pages mix", page{"gzip", gzipped(t, fullPage)}, page{"", `[{"tag_name":"v0.29.0"}]`}, "0.29.0"},
+		{"identity encoding", page{"identity", fullPage}, page{"gzip", gzipped(t, `[]`)}, "0.29.0-pre0"},
+		{"corrupt gzip", page{"gzip", "not gzip data"}, page{}, ""},
+		{"truncated gzip", page{"gzip", valid[:len(valid)-6]}, page{}, ""},
+		{"corrupt gzip on a later page", page{"gzip", gzipped(t, fullPage)}, page{"gzip", valid[:10]}, ""},
+		{"decoded page over the cap", page{"gzip", gzipped(t, `[{"tag_name":"v0.29.0","body":"`+strings.Repeat("x", maxReleasePage)+`"}]`)}, page{}, ""},
+		{"unrequested encoding", page{"br", valid}, page{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				res := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+				var p page
+				switch r.URL.String() {
+				case "https://spacedock.md/latest-release/spacedock?prerelease=1":
+					res.StatusCode = http.StatusFound
+					res.Header.Set("Location", edgeAPI)
+				case firstPage:
+					requirePageHeaders(t, r)
+					p = tc.first
+				case secondPage:
+					requirePageHeaders(t, r)
+					if tc.second == (page{}) {
+						t.Fatalf("unexpected request to %s", r.URL)
+					}
+					p = tc.second
+				default:
+					t.Fatalf("unexpected request to %s", r.URL)
+				}
+				if p.encoding != "" {
+					res.Header.Set("Content-Encoding", p.encoding)
+				}
+				res.Body = io.NopCloser(strings.NewReader(p.body))
+				return res, nil
+			})}
+			if got := Latest(context.Background(), client, "edge", "test"); got != tc.want {
+				t.Fatalf("version=%q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLatestRedirects(t *testing.T) {
 	for _, tc := range []struct {
 		channel, location, want string
 		calls                   int
 	}{
 		{"stable", stableAPI, "9.0.0", 2},
-		{"edge", edgeAPI, "9.0.0", 2},
 		{"stable", edgeAPI, "", 1},
 		{"edge", stableAPI, "", 1},
 		{"stable", loop, "", 5},
