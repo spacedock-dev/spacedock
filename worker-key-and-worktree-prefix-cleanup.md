@@ -28,7 +28,9 @@ Workers got semantic `{slug}-{stage}` names in `fe0fe4401` (2026-09-15). The wor
 
 ## Proposed approach
 
-{Ideation fills this in. Candidate: `dispatch stamp` creates `.worktrees/{slug}`; a task whose frontmatter already records `worktree:` keeps it (`stamp.go:107`), so in-flight tasks need no migration. Remove `worker_key` from the skills and state the real branch name. Delete `decompose`. Decide whether the legacy worker-name recognition in `names.go`/`capWorkerName` is still needed, given no pre-September worker can still be live.}
+{Ideation fills this in. Candidate: `dispatch stamp` creates `.worktrees/{slug}`; a task whose frontmatter already records `worktree:` keeps it (`stamp.go:107`), so in-flight tasks need no migration. Remove `worker_key` from the skills and state the real branch name. Delete `decompose`.}
+
+**Captain decision (CL, 2026-12-04):** legacy worker-name recognition is not needed. Remove the `spacedock-ensign-` candidates from `resolveWorker` (`names.go:52-55`) and delete `capWorkerName` with its callers; a worker resolves only by its semantic `{slug}-{stage}` name.
 
 ## Risk evidence
 
@@ -56,7 +58,7 @@ Verified by: a `dispatch stamp` fixture test asserting the recorded `worktree:` 
 Verified by: a stamp fixture with a pre-recorded `worktree: .worktrees/spacedock-ensign-{slug}`: the stage resumes there and no second worktree is created.
 
 **AC-3 - No production code or skill text uses `worker_key` or builds the `spacedock-ensign-` worktree stem, and the documented branch name matches the code.**
-Verified by: AC-1 and AC-2 for behaviour; the removed symbols (`decompose`, and `capWorkerName` if ideation retires legacy recognition) no longer compile in. No prose-grep test.
+Verified by: AC-1 and AC-2 for behaviour; the removed symbols (`decompose`, `capWorkerName`) no longer compile in, and a worker named `spacedock-ensign-{slug}-{stage}` no longer resolves to a task. No prose-grep test.
 
 ## Test plan
 
