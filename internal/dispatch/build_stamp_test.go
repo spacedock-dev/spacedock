@@ -78,7 +78,8 @@ func writeChecklist(t *testing.T) string {
 // worktree-declaring stage gets `started` and `worktree=` stamped through the
 // native status --set machinery, the state checkout commits the stamp (no
 // origin -> local-only, exit 0 continues to envelope assembly), and the CODE
-// worktree is created at the main repo root on branch {worker_key}/{slug}.
+// worktree is created at the main repo root as .worktrees/{slug} on branch
+// {slug}.
 func TestStampStagesCommitsAndCreatesWorktree(t *testing.T) {
 	for _, source := range []string{"file", "stdin"} {
 		t.Run(source, func(t *testing.T) {
@@ -99,7 +100,7 @@ func TestStampStagesCommitsAndCreatesWorktree(t *testing.T) {
 			if fields["started"] == "" {
 				t.Errorf("--stamp did not stamp started; frontmatter=%#v", fields)
 			}
-			wantWorktree := ".worktrees/spacedock-ensign-thing"
+			wantWorktree := ".worktrees/thing"
 			if fields["worktree"] != wantWorktree {
 				t.Errorf("--stamp worktree=%q, want %q", fields["worktree"], wantWorktree)
 			}
@@ -121,7 +122,10 @@ func TestStampStagesCommitsAndCreatesWorktree(t *testing.T) {
 			}
 			branch := strings.TrimSpace(gitOutput(t, worktreePath, "rev-parse", "--abbrev-ref", "HEAD"))
 			if branch != "thing" {
-				t.Errorf("worktree branch = %q, want spacedock-ensign/thing", branch)
+				t.Errorf("worktree branch = %q, want thing", branch)
+			}
+			if _, err := os.Stat(filepath.Join(mainRepo, ".worktrees", "spacedock-ensign-thing")); !os.IsNotExist(err) {
+				t.Errorf("--stamp created the retired .worktrees/spacedock-ensign-thing path (stat err=%v)", err)
 			}
 
 			// The build still assembled and emitted a normal spawn envelope.
@@ -413,7 +417,7 @@ func TestStampRetriesSyncOnRetryEvenWhenAlreadyStamped(t *testing.T) {
 			if fieldsAfterFirst["started"] == "" {
 				t.Fatal("first --stamp did not commit the stamp locally before the sync failure")
 			}
-			worktreePath := filepath.Join(mainRepo, ".worktrees", "spacedock-ensign-thing")
+			worktreePath := filepath.Join(mainRepo, ".worktrees", "thing")
 			if _, err := os.Stat(worktreePath); err == nil {
 				t.Fatal("first --stamp created the worktree despite the sync failure")
 			}
@@ -531,7 +535,7 @@ func TestStampCommitsInlineBeforeWorktreeCreation(t *testing.T) {
 				t.Errorf("main repo still dirty after inline --stamp: %q", porcelain)
 			}
 
-			worktreePath := filepath.Join(root, ".worktrees", "spacedock-ensign-thing")
+			worktreePath := filepath.Join(root, ".worktrees", "thing")
 			// The worktree checks out the whole git root's tree, so the entity lives
 			// under the same workflowDir-relative path as in the main checkout (root/wf/
 			// thing.md), not directly at the worktree's own root.
@@ -554,7 +558,7 @@ func TestStampCommitsInlineBeforeWorktreeCreation(t *testing.T) {
 // TestStampRefusesWorktreePathOnWrongBranch pins finding 4: an existing
 // filesystem object at the expected worktree path must not be treated as an
 // idempotent skip unless it is a REGISTERED worktree on exactly
-// {worker_key}/{slug} — a stray directory, or a worktree left on the wrong
+// {slug} — a stray directory, or a worktree left on the wrong
 // branch, is an error, not a silent skip.
 func TestStampRefusesWorktreePathOnWrongBranch(t *testing.T) {
 	for _, source := range []string{"file", "stdin"} {
@@ -567,7 +571,7 @@ func TestStampRefusesWorktreePathOnWrongBranch(t *testing.T) {
 				checklistFile = writeChecklist(t)
 			}
 
-			worktreePath := filepath.Join(mainRepo, ".worktrees", "spacedock-ensign-thing")
+			worktreePath := filepath.Join(mainRepo, ".worktrees", "thing")
 			runGitFatal(t, mainRepo, "worktree", "add", "-b", "some-other-branch", worktreePath)
 
 			native := runNative("- a\n- b\n", buildStampArgs(workflowDir, entityPath, "implementation", checklistFile)...)
@@ -615,10 +619,67 @@ func TestSemanticStampIdentity(t *testing.T) {
 	}
 }
 
+// TestStampPreservesLegacyWorktreePrefix pins that a task whose frontmatter
+// already records a .worktrees/spacedock-ensign-{slug} worktree keeps using it
+// and its registered branch, while a fresh sibling in the same repo gets
+// .worktrees/{slug}.
+func TestStampPreservesLegacyWorktreePrefix(t *testing.T) {
+	root, wd, state, _ := stampFixture(t, "implementation", "implementation", false)
+	legacyRel := ".worktrees/spacedock-ensign-legacy"
+	runGitFatal(t, root, "worktree", "add", "-b", "spacedock-ensign/legacy", filepath.Join(root, legacyRel))
+	legacy, fresh := filepath.Join(state, "legacy.md"), filepath.Join(state, "fresh.md")
+	writeFile(t, legacy, entityFM("Legacy", "implementation", legacyRel))
+	writeFile(t, fresh, entityFM("Fresh", "implementation", ""))
+	runGitFatal(t, state, "add", "-A")
+	runGitFatal(t, state, "commit", "-q", "-m", "seed legacy and fresh")
+
+	result := runNative("- a", buildStampArgs(wd, legacy, "implementation", "-")...)
+	if result.exit != 0 {
+		t.Fatalf("legacy --stamp exit=%d stderr=%q", result.exit, result.stderr)
+	}
+	if got := status.ParseFrontmatter(legacy)["worktree"]; got != legacyRel {
+		t.Errorf("legacy worktree rewritten to %q, want %q", got, legacyRel)
+	}
+	var output buildOutput
+	if err := json.Unmarshal([]byte(result.stdout), &output); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(output.DispatchFile)
+	if !strings.Contains(string(body), filepath.Join(root, legacyRel)) || !strings.Contains(string(body), "spacedock-ensign/legacy") {
+		t.Errorf("legacy dispatch body lacks its recorded worktree path or branch:\n%s", body)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "legacy")); !os.IsNotExist(err) {
+		t.Errorf("legacy --stamp created .worktrees/legacy (stat err=%v)", err)
+	}
+
+	result = runNative("- a", buildStampArgs(wd, fresh, "implementation", "-")...)
+	if result.exit != 0 {
+		t.Fatalf("fresh --stamp exit=%d stderr=%q", result.exit, result.stderr)
+	}
+	if got := status.ParseFrontmatter(fresh)["worktree"]; got != ".worktrees/fresh" {
+		t.Errorf("fresh worktree = %q, want .worktrees/fresh", got)
+	}
+	if branch := strings.TrimSpace(gitOutput(t, filepath.Join(root, ".worktrees", "fresh"), "branch", "--show-current")); branch != "fresh" {
+		t.Errorf("fresh worktree branch = %q, want fresh", branch)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".worktrees", "spacedock-ensign-fresh")); !os.IsNotExist(err) {
+		t.Errorf("fresh --stamp created .worktrees/spacedock-ensign-fresh (stat err=%v)", err)
+	}
+}
+
+// readmeWithPreImplementation adds a pre-implementation stage so `thing` at
+// pre-implementation and `thing-pre` at implementation share one semantic
+// worker name: a real stage-boundary collision.
+func readmeWithPreImplementation(readme string) string {
+	readme = strings.Replace(readme, "    - name: implementation\n", "    - name: pre-implementation\n    - name: implementation\n", 1)
+	return strings.Replace(readme, "### implementation\n", "### pre-implementation\n\nprep.\n\n- **Outputs:** p.\n\n### implementation\n", 1)
+}
+
 func TestSemanticStampAmbiguityBeforeMutation(t *testing.T) {
 	root, wd, state, ep := stampFixture(t, "implementation", "implementation", false)
-	writeFile(t, filepath.Join(state, "spacedock-ensign-thing.md"), entityFM("Alias", "implementation", ""))
-	alias := filepath.Join(state, "spacedock-ensign-thing.md")
+	writeFile(t, filepath.Join(wd, "README.md"), readmeWithPreImplementation(readmeWorktree(true)))
+	alias := filepath.Join(state, "thing-pre.md")
+	writeFile(t, alias, entityFM("Alias", "implementation", ""))
 	before := gitOutput(t, state, "rev-parse", "HEAD")
 	result := runNative("- a", buildStampArgs(wd, alias, "implementation", "-")...)
 	if result.exit == 0 || !strings.Contains(result.stderr, "ambiguous") || gitOutput(t, state, "rev-parse", "HEAD") != before || status.ParseFrontmatter(alias)["started"] != "" {
@@ -646,7 +707,7 @@ func TestSemanticPublicNames(t *testing.T) {
 	if name := nameFromStdout(t, result.stdout); name != "ci-duration-hints-implementation" {
 		t.Fatal(name)
 	}
-	wt := filepath.Join(root, ".worktrees/spacedock-ensign-ci-duration-hints")
+	wt := filepath.Join(root, ".worktrees/ci-duration-hints")
 	if branch := strings.TrimSpace(gitOutput(t, wt, "branch", "--show-current")); branch != "ci-duration-hints" || len(branch) != 17 {
 		t.Fatal(branch)
 	}

@@ -117,7 +117,7 @@ func TestBuildPaseoHostWithStampAndBareRejection(t *testing.T) {
 	if res.exit != 0 {
 		t.Fatalf("build --host paseo --stamp exit=%d stderr=%q", res.exit, res.stderr)
 	}
-	if info, err := os.Stat(filepath.Join(root, ".worktrees", "spacedock-ensign-stamped")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(root, ".worktrees", "stamped")); err != nil || !info.IsDir() {
 		t.Fatalf("expected stamped worktree: err=%v", err)
 	}
 

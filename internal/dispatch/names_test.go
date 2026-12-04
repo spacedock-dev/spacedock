@@ -26,39 +26,44 @@ func TestSemanticNames(t *testing.T) {
 			t.Fatal(pair)
 		}
 	}
-	entities := map[string]entityRecord{"alpha": {slug: "alpha"}, "alpha-review": {slug: "alpha-review"}, "spacedock-ensign-alpha": {slug: "spacedock-ensign-alpha"}}
-	for _, name := range []string{"alpha-review-done", "spacedock-ensign-alpha-done", "alpha-review-2"} {
+	entities := map[string]entityRecord{"alpha": {slug: "alpha"}, "alpha-review": {slug: "alpha-review"}}
+	for _, name := range []string{"alpha-review-done", "alpha-review-2"} {
 		if resolveWorker(name, []string{"done", "review-done", "review", "review-2"}, entities).ok {
 			t.Fatal("ambiguous", name)
 		}
 	}
-	for _, style := range []string{"sd-b32", "sequential", "slug"} {
-		rec := entityRecord{slug: longSlug, id: idAlpha}
-		if style == "sequential" {
-			rec.id = "001"
-		}
-		entities := map[string]entityRecord{longSlug: rec}
-		legacy := map[string]string{"sd-b32": "spacedock-ensign-367s2zrbkm-implementation", "sequential": "spacedock-ensign-001-implementation", "slug": "spacedock-ensign-dispatch-reconcile-deconf-implementation"}
-		for _, name := range []string{a, legacy[style]} {
-			d := resolveWorker(name+"-cycle2", []string{"implementation"}, entities)
-			if !d.ok || d.slug != longSlug || d.cycle != "cycle2" {
-				t.Fatalf("%s: %+v", name, d)
-			}
-		}
+	d := resolveWorker(a+"-cycle2", []string{"implementation"}, map[string]entityRecord{longSlug: {slug: longSlug, id: idAlpha}})
+	if !d.ok || d.slug != longSlug || d.cycle != "cycle2" {
+		t.Fatalf("%s: %+v", a, d)
 	}
 	if validWorkerSuffix("-cycle10") == false || validWorkerSuffix("-cycle100") {
 		t.Fatal("suffix budget")
 	}
 }
 
+// TestResolveWorkerRejectsLegacyPrefix pins that only semantic {slug}-{stage}
+// names resolve; pre-semantic spacedock-ensign-{slug|id}-{stage} names do not.
+func TestResolveWorkerRejectsLegacyPrefix(t *testing.T) {
+	stages := []string{"implementation"}
+	entities := map[string]entityRecord{"thing": {slug: "thing", id: "001"}, longSlug: {slug: longSlug, id: idAlpha}}
+	for _, name := range []string{"spacedock-ensign-thing-implementation", "spacedock-ensign-367s2zrbkm-implementation", "spacedock-ensign-001-implementation"} {
+		if d := resolveWorker(name, stages, entities); d.ok {
+			t.Errorf("legacy name %q resolved: %+v", name, d)
+		}
+	}
+	if d := resolveWorker("thing-implementation", stages, entities); !d.ok || d.slug != "thing" || d.stage != "implementation" {
+		t.Errorf("semantic name did not resolve: %+v", d)
+	}
+}
+
 func TestSemanticCohorts(t *testing.T) {
 	records := map[string]entityRecord{"thing": {slug: "thing", status: "done"}}
-	members := []claudeteam.ReconcileMember{{Name: "spacedock-ensign-thing-done"}, {Name: "thing-done-cycle2"}}
+	members := []claudeteam.ReconcileMember{{Name: "thing-done"}, {Name: "thing-done-cycle2"}}
 	drift := classB(members, []string{"done"}, records, nil)
 	if len(drift) != 1 || drift[0].Name != members[0].Name {
 		t.Fatal(drift)
 	}
-	members = append(members, claudeteam.ReconcileMember{Name: "spacedock-ensign-thing-done-2"})
+	members = append(members, claudeteam.ReconcileMember{Name: "thing-done-2"})
 	if drift := classB(members, []string{"done"}, records, nil); len(drift) != 0 {
 		t.Fatal("equal-cycle tie", drift)
 	}
@@ -122,8 +127,10 @@ func TestDispatchNameRefusesUnsafeIdentity(t *testing.T) {
 				ep = filepath.Join(root, "Bad.md")
 				writeFile(t, ep, entityFM("Bad", "backlog", ""))
 			case "ambiguous":
-				ep = filepath.Join(root, "spacedock-ensign-thing.md")
+				writeFile(t, filepath.Join(root, "README.md"), readmeWithPreImplementation(readmeWorktree(false)))
+				ep = filepath.Join(root, "thing-pre.md")
 				writeFile(t, ep, entityFM("Alias", "backlog", ""))
+				stage = "implementation"
 			case "budget":
 				stage = strings.Repeat("x", 40)
 				writeFile(t, filepath.Join(root, "README.md"), strings.ReplaceAll(readmeIDStyle("slug", false), "backlog", stage))
