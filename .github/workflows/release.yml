@@ -418,8 +418,17 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$EDGE_RELEASE_DEPLOY_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes" \
+          # Trust only GitHub's published ed25519 host key, pinned here (never
+          # ssh-keyscan, which trusts whichever host answers). -F /dev/null ignores
+          # every ssh_config, GlobalKnownHostsFile=/dev/null ignores the runner
+          # image's keyscanned /etc/ssh/ssh_known_hosts, and HostKeyAlgorithms
+          # limits the handshake to this one key, so if GitHub rotates it the push
+          # fails closed. Refresh: `gh api meta --jq '.ssh_keys[]'` (prefix
+          # `github.com `), check `ssh-keygen -lf` against `gh api meta --jq
+          # .ssh_key_fingerprints.SHA256_ED25519`, and update
+          # internal/release/release_hostkey_guard_test.go in the same commit.
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
+          GIT_SSH_COMMAND="ssh -F /dev/null -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=~/.ssh/known_hosts -o GlobalKnownHostsFile=/dev/null" \
             git push "git@github.com:${GITHUB_REPOSITORY}.git" "$PRE0_TAG"
           # Verify-or-fail: confirm the push created a release.yml run for the pre0
           # tag. A workflow-suppressed credential lands the ref but fires no run, so

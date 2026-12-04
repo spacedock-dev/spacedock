@@ -149,7 +149,7 @@ func TestDecisionStepScriptFailsClosedOnEmptyCandidatePool(t *testing.T) {
 }
 
 // runAutoPre0StepScript runs the real always-cut-pre0 step script with
-// EDGE_RELEASE_DEPLOY_KEY stripped, so it dies unbound before ssh-keyscan;
+// EDGE_RELEASE_DEPLOY_KEY stripped, so it dies unbound before the host-key pin;
 // HOME is sandboxed since `mkdir -p ~/.ssh` runs just before that death.
 func runAutoPre0StepScript(t *testing.T, refName, fixtureRepo, home string) (exitCode int, output string) {
 	t.Helper()

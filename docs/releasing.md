@@ -300,8 +300,20 @@ already published):
 - **Stable (`vX.Y.Z`) tag, latest line:** an ANNOTATED `vX.(Y+1).0-pre0` tag is
   auto-created **on the greened release commit** and pushed over SSH with a
   dedicated write **deploy key** (`EDGE_RELEASE_DEPLOY_KEY`), scoped to this
-  repo. That prerelease tag's own release run reuses the greened commit's
-  e2e-gate pass, builds+publishes the `X.(Y+1)`-minor edge binary, and bumps the
+  repo. The push trusts only GitHub's published ed25519 host key, pinned as a
+  literal `known_hosts` line in the step (no `ssh-keyscan`), with
+  `HostKeyAlgorithms=ssh-ed25519`, `StrictHostKeyChecking=yes`, `-F /dev/null`,
+  and `GlobalKnownHostsFile=/dev/null`, so any rotation of that key fails the
+  push closed. To refresh it, take the `ssh-ed25519` line from
+  `gh api meta --jq '.ssh_keys[]'` and prefix `github.com `; check
+  `ssh-keygen -lf` on the result against
+  `gh api meta --jq .ssh_key_fingerprints.SHA256_ED25519`; and update the
+  workflow line, `pinnedEd25519Blob`, and the fingerprint oracle in
+  `internal/release/release_hostkey_guard_test.go` in the same commit. Until
+  then, cut the pre0 tag by hand: an annotated `vX.(Y+1).0-pre0` tag with a
+  non-empty body on the released commit. The pre0
+  tag's own release run reuses the greened commit's e2e-gate pass,
+  builds+publishes the `X.(Y+1)`-minor edge binary, and bumps the
   `spacedock@next` cask — so the edge binary's minor catches up to the skills'
   gate line within minutes instead of waiting for the next hand-cut prerelease.
   The auto-tag MUST be annotated with a non-empty body (the release-notes
