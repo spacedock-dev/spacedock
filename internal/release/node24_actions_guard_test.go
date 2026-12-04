@@ -18,7 +18,7 @@ var node24MinMajor = map[string]int{
 	"actions/setup-go":             6,
 	"actions/setup-node":           6,
 	"actions/setup-python":         6,
-	"actions/upload-artifact":      5,
+	"actions/upload-artifact":      6,
 	"goreleaser/goreleaser-action": 7,
 }
 
@@ -35,7 +35,7 @@ var pinnedActionSHAs = map[string]map[string]string{
 	"actions/setup-go":             {"924ae3a1cded613372ab5595356fb5720e22ba16": "v6.5.0"},
 	"actions/setup-node":           {"249970729cb0ef3589644e2896645e5dc5ba9c38": "v6.5.0"},
 	"actions/setup-python":         {"ece7cb06caefa5fff74198d8649806c4678c61a1": "v6.3.0"},
-	"actions/upload-artifact":      {"330a01c490aca151604b8cf639adc76d48f6c5d4": "v5.0.0"},
+	"actions/upload-artifact":      {"b7c566a772e6b6bfb58ed0dc250532a479d7789f": "v6.0.0"},
 	"goreleaser/goreleaser-action": {"a4f02ab5355a589de60d917a659ce617ed19b3de": "v7.3.0"},
 }
 
