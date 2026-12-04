@@ -3,6 +3,7 @@
 package updatecheck
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -88,12 +89,15 @@ func latestEdge(ctx context.Context, client *http.Client, ua string) string {
 			return ""
 		}
 		req.Header.Set("User-Agent", ua)
+		// A page lists notes and assets for every release: about 1 MB plain
+		// against about 90 KB gzipped, inside the hint's 2 s deadline.
+		req.Header.Set("Accept-Encoding", "gzip")
 		res, err := client.Do(req)
 		if err != nil {
 			return ""
 		}
 		var answers []releaseAnswer
-		if err := json.Unmarshal(readAnswer(res, maxReleasePage), &answers); err != nil || answers == nil {
+		if err := json.Unmarshal(readReleasePage(res), &answers); err != nil || answers == nil {
 			return ""
 		}
 		latest = bestRelease(answers, "edge", latest)
@@ -108,7 +112,34 @@ func readAnswer(res *http.Response, limit int64) []byte {
 	if res.StatusCode != http.StatusOK {
 		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	return readLimited(res.Body, limit)
+}
+
+// readReleasePage reads a page requested with Accept-Encoding: gzip. Setting
+// that header by hand turns off the transport's own decompression, so a gzip
+// body is decoded here, and the size cap applies to the decoded JSON.
+func readReleasePage(res *http.Response) []byte {
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+		return readLimited(res.Body, maxReleasePage)
+	case "gzip":
+		zr, err := gzip.NewReader(res.Body)
+		if err != nil {
+			return nil
+		}
+		defer zr.Close()
+		return readLimited(zr, maxReleasePage)
+	default:
+		return nil
+	}
+}
+
+func readLimited(r io.Reader, limit int64) []byte {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil || int64(len(data)) > limit {
 		return nil
 	}
