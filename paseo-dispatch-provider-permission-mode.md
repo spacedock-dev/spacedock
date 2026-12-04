@@ -1,6 +1,6 @@
 ---
 title: Paseo dispatch passes only a permission mode the worker's provider supports
-status: backlog
+status: ideation
 source: "CL, 2026-12-04: Pi workers are launched through Paseo with permission mode bypass, which Pi does not support"
 started:
 completed:
@@ -35,7 +35,7 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
               application:
                 target-stage: ideation
-                state: pending
+                state: consumed
 ---
 
 A first officer that dispatches through Paseo starts each worker with an unattended mode that its provider actually offers, or with no mode when the provider has none, so a Pi worker starts cleanly.
