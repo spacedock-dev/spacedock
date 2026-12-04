@@ -1,6 +1,6 @@
 ---
 title: Paseo dispatch passes only a permission mode the worker's provider supports
-status: ideation
+status: implementation
 source: "CL, 2026-12-04: Pi workers are launched through Paseo with permission mode bypass, which Pi does not support"
 started: 2026-12-04T22:39:45Z
 completed:
@@ -71,7 +71,7 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
               application:
                 target-stage: implementation
-                state: pending
+                state: consumed
 ---
 
 A first officer that dispatches through Paseo probes the target provider's sandboxing and supported modes so each worker starts with the matching permission posture — bypass when sandboxed, auto when unsandboxed, no `--mode` when the provider has no modes, and captain or operator override taking precedence.
