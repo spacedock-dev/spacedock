@@ -3,9 +3,84 @@
 package release
 
 import (
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+// usesLine matches any workflow `uses:` step key (list item or mapping key) and
+// captures the raw reference and whatever follows it on the line.
+var usesLine = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*(\S+)(.*)$`)
+
+// shaPinnedRef is an action reference pinned to a full 40-hex commit SHA.
+var shaPinnedRef = regexp.MustCompile(`^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$`)
+
+// versionComment is the trailing human-readable tag on a SHA-pinned line.
+var versionComment = regexp.MustCompile(`^\s+#\s*v\d+(?:\.\d+){0,2}\s*$`)
+
+// unpinnedUses returns a description of every `uses:` line in content that is
+// not a local `./` action and is not pinned to a commit SHA with a trailing
+// `# vX.Y.Z` comment.
+func unpinnedUses(file, content string) []string {
+	var bad []string
+	for i, line := range strings.Split(content, "\n") {
+		m := usesLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		ref, rest := m[1], m[2]
+		if strings.HasPrefix(ref, "./") {
+			continue
+		}
+		switch {
+		case !shaPinnedRef.MatchString(ref):
+			bad = append(bad, file+":"+strconv.Itoa(i+1)+": "+ref+" is not pinned to a 40-hex commit SHA")
+		case !versionComment.MatchString(rest):
+			bad = append(bad, file+":"+strconv.Itoa(i+1)+": "+ref+" lacks a trailing `# vX.Y.Z` version comment")
+		}
+	}
+	return bad
+}
+
+func sortedWorkflowNames(files map[string]string) []string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// TestWorkflowActionsPinnedToCommitSHA fails if any workflow references a
+// third-party or GitHub action by a mutable tag or branch instead of a commit.
+func TestWorkflowActionsPinnedToCommitSHA(t *testing.T) {
+	files := readWorkflowFiles(t)
+	for _, name := range sortedWorkflowNames(files) {
+		for _, msg := range unpinnedUses(name, files[name]) {
+			t.Error(msg)
+		}
+	}
+}
+
+// TestWorkflowPinGuardRejectsTagRef proves the pin check is load-bearing.
+func TestWorkflowPinGuardRejectsTagRef(t *testing.T) {
+	cases := map[string]bool{
+		"      - uses: actions/checkout@v5":                                                     false,
+		"        uses: actions/checkout@main":                                                   false,
+		"      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09":               false,
+		"      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0":      true,
+		"        uses: github/codeql-action/init@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v3": true,
+		"      - uses: ./.github/actions/local":                                                 true,
+	}
+	for line, wantOK := range cases {
+		gotOK := len(unpinnedUses("fixture.yml", line)) == 0
+		if gotOK != wantOK {
+			t.Errorf("%q: pinned=%v, want %v", line, gotOK, wantOK)
+		}
+	}
+}
 
 // TestDocsWorkflowIsReadOnly fails if the docs build check regains write access
 // or a publish step: the published site is built by the landing repository.

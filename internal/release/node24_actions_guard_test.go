@@ -15,9 +15,6 @@ import (
 // action that runs on node24. Sourced from GitHub's runner-deprecation changelog
 // (revised deadline 2026-06-16) and each action's release notes, NOT from the
 // workflow files this test checks — so a pin that drops below its minimum reds.
-// Actions absent from this map (deploy-pages, upload-pages-artifact) have no
-// node24 release published yet and are left at their current node20 pins; they
-// sit off the release-cut path (docs.yml only) and are not enforced here.
 var node24MinMajor = map[string]int{
 	"actions/checkout":             5,
 	"actions/setup-go":             6,
@@ -27,10 +24,11 @@ var node24MinMajor = map[string]int{
 	"goreleaser/goreleaser-action": 7,
 }
 
-// usesPin matches a workflow `uses: owner/action@vN` step ref and captures the
-// `owner/action` slug and the integer major from a `@vN` tag. A `@<sha>` or
-// `@<branch>` pin (no `vN`) does not match — those carry no major to compare.
-var usesPin = regexp.MustCompile(`uses:\s*([\w.-]+/[\w.-]+)@v(\d+)`)
+// usesPin matches a workflow `uses:` step ref and captures the `owner/action`
+// slug and the integer major, either from a `@vN` tag or, for a commit-SHA pin,
+// from its trailing `# vN.M.P` version comment. A `@<branch>` pin, or a SHA pin
+// with no version comment, does not match — those carry no major to compare.
+var usesPin = regexp.MustCompile(`uses:\s*([\w.-]+/[\w.-]+)@(?:v(\d+)|[0-9a-f]{40}\s+#\s*v(\d+))`)
 
 // actionPin is one parsed `uses:` occurrence with its source location, so a
 // failure names the exact workflow file and line that regressed.
@@ -41,14 +39,19 @@ type actionPin struct {
 	major int
 }
 
-// parseWorkflowActionPins extracts every `uses: owner/action@vN` pin from a
+// parseWorkflowActionPins extracts every `uses: owner/action@vN` (or SHA pin
+// with a `# vN` comment) from a
 // workflow file's text, with the line number of each, so the guard can report
 // precisely where a sub-minimum pin lives.
 func parseWorkflowActionPins(file, content string) []actionPin {
 	var pins []actionPin
 	for i, line := range strings.Split(content, "\n") {
 		if m := usesPin.FindStringSubmatch(line); m != nil {
-			major, _ := strconv.Atoi(m[2])
+			majorText := m[2]
+			if majorText == "" {
+				majorText = m[3]
+			}
+			major, _ := strconv.Atoi(majorText)
 			pins = append(pins, actionPin{file: file, line: i + 1, slug: m[1], major: major})
 		}
 	}
@@ -113,7 +116,7 @@ func TestNode24ActionsPinnedAtMinimum(t *testing.T) {
 	}
 	for slug := range node24MinMajor {
 		if !seen[slug] {
-			t.Errorf("no `uses: %s@vN` pin found in any workflow; the node24 guard is not covering it", slug)
+			t.Errorf("no `uses: %s@vN` (or SHA `# vN`) pin found in any workflow; the node24 guard is not covering it", slug)
 		}
 	}
 
@@ -124,17 +127,19 @@ func TestNode24ActionsPinnedAtMinimum(t *testing.T) {
 }
 
 // TestNode24GuardRejectsRevertedPin proves the guard is load-bearing: rewriting
-// one node24-pinned `uses:` line back to @v4 must make belowNode24Minimum flag
+// one node24-pinned checkout `uses:` line back to @v4 must make belowNode24Minimum flag
 // it. The check compares parsed majors against the in-test oracle, so it tracks
 // the actual pinned version, not whatever the file happens to mention.
 func TestNode24GuardRejectsRevertedPin(t *testing.T) {
 	const file = "release.yml"
 	content := readWorkflowFiles(t)[file]
 
-	reverted := strings.Replace(content, "uses: actions/checkout@v5", "uses: actions/checkout@v4", 1)
-	if reverted == content {
-		t.Fatalf("fixture %s has no `uses: actions/checkout@v5` line to revert", file)
+	checkoutPin := regexp.MustCompile(`uses: actions/checkout@\S+(?: #[^\n]*)?`)
+	loc := checkoutPin.FindStringIndex(content)
+	if loc == nil {
+		t.Fatalf("fixture %s has no `uses: actions/checkout@...` line to revert", file)
 	}
+	reverted := content[:loc[0]] + "uses: actions/checkout@v4" + content[loc[1]:]
 
 	below := belowNode24Minimum(parseWorkflowActionPins(file, reverted))
 	if len(below) == 0 {
