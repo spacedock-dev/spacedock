@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:22txqb0p0m3mp38br43wz4wp:backlog:attempt-1:revision-1",
+  "question": "Approve this backlog task for ideation?",
+  "artifacts": [
+    {
+      "id": "artifact:22txqb0p0m3mp38br43wz4wp:backlog:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/c57b27579382d5be207f806f07c53b09b0ac6f88/paseo-dispatch-provider-permission-mode.md",
+      "rev": "sha256:b7e0b88c1767f17d111f7b94ce362ad7a45c1d23ab574a79fb97dd5d22816a81",
+      "mediaType": "text/markdown",
+      "summary": "Backlog gate. Filed by the first officer on CL's word, 2026-12-04; CL asked for ideation on Antigravity gemini-4-neon through the Paseo path."
+    }
+  ]
+}

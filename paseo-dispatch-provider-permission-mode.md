@@ -12,6 +12,30 @@ issue:
 pr:
 mod-block:
 id: 22txqb0p0m3mp38br43wz4wp
+gates:
+    version: 1
+    records:
+        - id: gate:22txqb0p0m3mp38br43wz4wp:backlog
+          stage: backlog
+          attempts:
+            - id: gate-attempt:22txqb0p0m3mp38br43wz4wp-backlog-1
+              briefing:
+                id: briefing:22txqb0p0m3mp38br43wz4wp:backlog:attempt-1:revision-1
+                digest: sha256:6bd333027efc120f6cf9d7c2f520ddf8e54aa727b3fec01e36998002aebe0b9f
+                room-ref: '@review/backlog/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:22txqb0p0m3mp38br43wz4wp:backlog:1
+                briefing: briefing:22txqb0p0m3mp38br43wz4wp:backlog:attempt-1:revision-1
+                by: person:captain
+                at: "2026-12-04T22:39:19.606714Z"
+                decision: approve
+                reason: |-
+                    Approve backlog: CL said to dispatch it to ideation on Antigravity gemini-4-neon through the Paseo path.
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: ideation
+                state: pending
 ---
 
 A first officer that dispatches through Paseo starts each worker with an unattended mode that its provider actually offers, or with no mode when the provider has none, so a Pi worker starts cleanly.
