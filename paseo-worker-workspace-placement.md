@@ -12,6 +12,30 @@ issue:
 pr:
 mod-block:
 id: 34b39nrn6nwayradk3c50c8n
+gates:
+    version: 1
+    records:
+        - id: gate:34b39nrn6nwayradk3c50c8n:backlog
+          stage: backlog
+          attempts:
+            - id: gate-attempt:34b39nrn6nwayradk3c50c8n-backlog-1
+              briefing:
+                id: briefing:34b39nrn6nwayradk3c50c8n:backlog:attempt-1:revision-1
+                digest: sha256:126d44ea16672dc75142f812ddc4e69806df080c256eb8c40b7bb11a8006ccb4
+                room-ref: '@review/backlog/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:34b39nrn6nwayradk3c50c8n:backlog:1
+                briefing: briefing:34b39nrn6nwayradk3c50c8n:backlog:attempt-1:revision-1
+                by: person:captain
+                at: "2026-12-04T23:08:52.696182Z"
+                decision: approve
+                reason: |-
+                    Approve backlog: CL said "approve paseo-worker-workspace-placement".
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: ideation
+                state: pending
 ---
 
 A first officer that dispatches through Paseo puts each worker in a predictable workspace: the dispatching first officer's own workspace for a stage without a worktree, and a separate hidden workspace for a worktree. Two first officers working in the same repository, for example a project first officer and one driving a sprint, never place workers in each other's workspaces.

@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:34b39nrn6nwayradk3c50c8n:backlog:attempt-1:revision-1",
+  "question": "Approve this backlog task for ideation?",
+  "artifacts": [
+    {
+      "id": "artifact:34b39nrn6nwayradk3c50c8n:backlog:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/b1a559b3588e1e23a225985ca283c7b761ca34f4/paseo-worker-workspace-placement.md",
+      "rev": "sha256:1695e535f01f5cd93867c5da7f57d54b2fa7a39b03e0459177299ab9fc04a343",
+      "mediaType": "text/markdown",
+      "summary": "Backlog gate. Filed on CL's word 2026-12-04: Paseo workers placed by stage (dispatching first officer's workspace without a worktree, a hidden workspace for a worktree, a granted prototype worktree during ideation)."
+    }
+  ]
+}
