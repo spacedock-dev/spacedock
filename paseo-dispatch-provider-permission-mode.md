@@ -56,44 +56,46 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
 ---
 
-A first officer that dispatches through Paseo starts each worker with an unattended mode that its provider actually offers, or with no mode when the provider has none, so a Pi worker starts cleanly.
+A first officer that dispatches through Paseo probes the target provider's sandboxing and supported modes so each worker starts with the matching permission posture — bypass when sandboxed, auto when unsandboxed, no `--mode` when the provider has no modes, and captain or operator override taking precedence.
 
 ## Problem
 
 Pi workers launched through Paseo are given `--mode bypassPermissions`, and Pi does not support any mode.
 
-- Modes are per provider. Against Paseo `0.19.1` (2026-12-04), `list_providers` / `inspect_provider` reports:
-  - `claude` and `safehouse-claude`: `bypassPermissions` (`colorTier: "dangerous"`, no `isUnattended` flag);
-  - `codex` and `safehouse-codex`: `full-access` (`colorTier: "dangerous"`, no `isUnattended` flag);
-  - `antigravity`: `full-access` (`colorTier: "dangerous"`, `isUnattended: true`);
+- Modes are per provider and carry per-mode semantics. Against Paseo `0.19.1` (2026-12-04), `inspect_provider` / `list_providers` reports:
+  - `claude` and `safehouse-claude`: `plan`, `default`, `acceptEdits`, `auto` ("Auto mode" — classifier-reviewed approvals), `bypassPermissions` ("Bypass" — skip all permission prompts);
+  - `codex` and `safehouse-codex`: `auto` ("Default Permissions"), `auto-review` ("Auto-review" — workspace-write with `on-request` approvals routed through the auto-reviewer subagent), `full-access` ("Full Access" — no prompts);
+  - `antigravity`: `default`, `accept-edits`, `auto` ("Auto" — approve edits and safe commands; ask before irreversible actions), `plan`, `full-access` ("Full access" — approve without asking);
   - `pi` and `safehouse-pi`: `modes: []` (no modes at all).
-- Passing `--mode bypassPermissions` to `paseo run --provider pi/...` fails immediately with exit `1` and `AGENT_CREATE_FAILED` (`Invalid mode 'bypassPermissions' for provider 'pi'. Available modes: (none)`). Under today's Verb 2 + Recovery Matrix Row 8, the FO retries once (`a1` -> `a2`) with the same invalid flag, fails again, and stalls the entity.
-- The binding passes `[--mode "$mode_id"]` to `paseo run` (`skills/first-officer/references/paseo-fo-dispatch.md:60`) without saying where `mode_id` comes from, that it depends on the provider, or to omit `--mode` when the provider has no modes. A first officer guesses the Claude value (`bypassPermissions`).
-- The CLI listing `paseo provider ls --json` emits display labels (e.g. `"modes": "Plan Mode, Always Ask, Accept File Edits, Auto mode, Bypass"`) rather than mode IDs, while emitting `"modes": ""` and `"defaultMode": "default"` for `pi` and `safehouse-pi`.
-- Verb 2 retains requested and returned `mode` (`paseo-fo-dispatch.md:70`), but nothing compares `inspect.Mode` against the requested `mode_id`, and `## Recovery Matrix` has no mode-mismatch row—so a worker whose mode was silently dropped or altered falls through to `paseo wait` (or Row 3 `AdoptRunning` on resume).
+- Passing an unsupported `--mode` to `paseo run` fails deterministically before launching the worker with exit `1` and `AGENT_CREATE_FAILED` (e.g., `Invalid mode 'bypassPermissions' for provider 'pi'. Available modes: (none)` or `Invalid mode 'bypassPermissions' for provider 'codex'. Available modes: auto, auto-review, full-access`). Under today's Verb 2 + Recovery Matrix Row 8, the FO retries once (`a1` -> `a2`) with the same invalid flag, fails again, and stalls the entity.
+- The Paseo dispatch binding (`skills/first-officer/references/paseo-fo-dispatch.md:60`) passes `[--mode "$mode_id"]` without stating how to probe whether the worker is sandboxed, which modes the provider offers, which posture applies, or how captain/operator overrides take precedence. As a result, a first officer guesses a Claude bypass mode regardless of provider or sandbox boundary, diverging from Spacedock's front-door posture (`internal/cli/frontdoor.go:461-479`, `:747-760`, `internal/cli/pi.go:323-326`).
 
 ## Proposed approach
 
-### 1. Pre-spawn provider mode selection
+### 1. Descriptive, self-probing mode rule (single selection path)
 
-Before calling Verb 2 (`paseo run --no-wait`), resolve `mode_id` from the provider prefix `<provider_id>` of `--provider <provider_id>/<model>` (for example `pi`, `safehouse-pi`, `codex`, `safehouse-codex`, `claude`, `safehouse-claude`, `antigravity`):
+Mirror Spacedock's front-door permission posture (`internal/cli/frontdoor.go:461-479` for Claude, `:747-760` for Codex, `internal/cli/pi.go:323-326` for Pi) through one descriptive rule that the first officer probes directly from Paseo before Verb 2 — with no hardcoded provider-to-mode table and no UI `colorTier` heuristic.
 
-1. **Structured provider metadata (preferred when Paseo MCP is available, or if CLI adds structured `modes[]`):** call `inspect_provider(provider="<provider_id>")` (or `list_providers`) and read `modes[]`:
-   - If `modes` is empty (`[]`, e.g. `pi`, `safehouse-pi`): set `mode_id=""` and **omit `--mode`**.
-   - Else if exactly one mode has `isUnattended == true` (e.g. `antigravity` -> `full-access`): use its `id`.
-   - Else if exactly one mode has `colorTier == "dangerous"` (`claude`/`safehouse-claude` -> `bypassPermissions`; `codex`/`safehouse-codex` -> `full-access`): use its `id`.
-   - Else (non-empty `modes` with 0 or >1 matches and no captain-specified mode): do not guess; stop and ask the captain.
-2. **CLI-only fallback (when Paseo MCP tools are unavailable, as in CLI-only FOs and `TestLivePaseoDispatchSmoke`):** run `paseo provider ls --json` and look up `.provider == "<provider_id>"`:
-   - If `.modes == ""` (empty string, as for `pi` and `safehouse-pi`): set `mode_id=""` and **omit `--mode`**.
-   - If `.modes != ""`: use an explicit captain-supplied mode if given; otherwise map the known built-in provider family (`claude` / `safehouse-claude` -> `bypassPermissions`; `codex` / `safehouse-codex` / `antigravity` -> `full-access`). For any unknown provider with non-empty `.modes` and no MCP `inspect_provider`, do not guess `bypassPermissions`—stop and ask the captain.
+**Probed properties and their sources:**
 
-### 2. Post-spawn `inspect.Mode` check and Recovery Matrix Row 9
+| Property | Source the first officer probes |
+|---|---|
+| **Available modes & their meaning** | Query Paseo for `<provider_id>` (the prefix before `/` in `--provider <provider_id>/<model>`): `inspect_provider(provider="<provider_id>")` or `list_providers` returns `modes[]` with each mode's `id`, `label`, and `description`; `paseo provider ls --json` (when only the CLI is available) returns `.modes` (`""` means no modes) and `.defaultMode` (an exact mode ID). Read each mode's `id`, `label`, and `description` to distinguish the provider's **bypass** mode (skips permission prompts / full unattended access without asking) from its **auto** mode (automatically approves or classifier-reviews routine actions while gating escalated/irreversible ones). |
+| **Whether the worker is sandboxed** | Inspect `<provider_id>` and its `label` from Paseo provider metadata (e.g., a `safehouse-*` provider labeled `"… · Safehouse"`), confirmed via `paseo provider diagnostic <provider_id> --json` (showing a sandbox wrapper launcher vs default binary) when unclear. Plain providers without a sandbox wrapper are unsandboxed. |
+| **Captain or operator override** | Explicit mode ID or posture intent stated by the captain or operator for the dispatch — including explicit bypass on an unsandboxed host or VM. |
 
-Immediately after `paseo run --no-wait` exits `0`, verify `inspect.Mode` with a shipped runnable bash check in Verb 2 before entering Verb 3 (`paseo wait`):
+**Single selection path (evaluated in order):**
 
-- When `mode_id` is non-empty (`--mode "$mode_id"` was passed), run `paseo inspect "$agent_id" --json` and compare `.Mode` against `$mode_id`.
-- When `mode_id` is empty (`--mode` was omitted because the provider has no modes), accept the daemon's default (`""`, `null`, or `"default"`—note `paseo provider ls --json` reports `defaultMode: "default"` for `pi` and `safehouse-pi`).
-- If `[ -n "$mode_id" ] && [ "$actual_mode" != "$mode_id" ]`, exit `1` with `MODE_MISMATCH requested=$mode_id actual=${actual_mode:-<empty>}` and route directly to **Recovery Matrix Row 9 (`ModeMismatch`)** instead of entering `paseo wait`: archive the misconfigured worker (`paseo archive "$agent_id" --force --json`, obeying the Verb 5 cascade-archive guard so a later resume cannot adopt it via Row 3), stop this entity, and surface the mismatch (`requested_mode`, `inspect.Mode`, provider, `agentId`) to the captain with 0 retries.
+1. **No modes:** If the target provider lists no modes (`modes` is empty), omit `--mode`. If the captain explicitly asked for a named mode that the provider does not list, stop and surface the mismatch rather than passing a flag Paseo will reject.
+2. **Captain or operator override wins:** If the captain or operator specified a mode ID from the provider's list or an explicit posture (such as bypass permissions on an unsandboxed VM), pass that mode.
+3. **Sandboxed worker:** If the worker runs in a sandbox (for example a `safehouse-*` provider), pass the provider's **bypass** mode.
+4. **Unsandboxed worker:** Otherwise (no sandbox, no override), pass the provider's **auto** mode where one exists; if the provider has modes but no auto mode, omit `--mode` so it uses its own default.
+
+If the target posture requires a non-default mode ID that the available probe output cannot confirm without guessing (for instance, CLI-only `paseo provider ls --json` lists display labels rather than mode IDs), stop and ask the captain rather than guessing a mode ID. Retain requested and returned `mode` in session memory on exit `0` (already specified in Verb 2).
+
+### 2. Row 8: do not retry deterministic `"Invalid mode"` refusals
+
+Paseo validates `--mode` synchronously before creating an agent and refuses unsupported values deterministically (`AGENT_CREATE_FAILED` with `Invalid mode '...' for provider '...'. Available modes: ...`). Update Recovery Matrix Row 8 so a deterministic `"Invalid mode"` refusal stops immediately with `0` retries and surfaces the provider, requested mode, and Paseo's reported available modes to the captain instead of wasting an `a2` retry.
 
 ### 3. Before/after wording for `skills/first-officer/references/paseo-fo-dispatch.md`
 
@@ -126,10 +128,18 @@ paseo run --no-wait \
 ```markdown
 ### Verb 2 — Spawn worker (`run --no-wait`)
 
-First resolve `mode_id` from the provider prefix `<provider_id>` of `$provider_model` (`<provider_id>/<model>`):
+Before spawning, resolve `--mode` from the target `<provider_id>` (the prefix before `/` in `$provider_model`) by probing Paseo directly:
 
-- **With Paseo MCP (`inspect_provider` / `list_providers`):** read `modes[]` for `<provider_id>`. If `modes` is empty (`[]`, e.g. `pi`, `safehouse-pi`), leave `mode_id` empty and omit `--mode`. Otherwise pick the unique mode with `isUnattended == true`, else the unique mode with `colorTier == "dangerous"` (`claude`/`safehouse-claude` -> `bypassPermissions`, `codex`/`safehouse-codex`/`antigravity` -> `full-access`). If `modes` is non-empty with no unique match and no captain-supplied mode, stop and ask the captain.
-- **CLI-only (`paseo provider ls --json`):** look up `.provider == "<provider_id>"`. If `.modes == ""`, leave `mode_id` empty and omit `--mode`. If `.modes != ""` (CLI returns display labels, not IDs), use a captain-supplied mode if given, else the documented unattended ID for known built-ins (`claude`/`safehouse-claude` -> `bypassPermissions`; `codex`/`safehouse-codex`/`antigravity` -> `full-access`); for any unknown provider with non-empty `.modes`, stop and ask the captain instead of guessing `bypassPermissions`.
+- **Probed properties and their sources:**
+  - *Available modes & their meaning:* query `inspect_provider(provider="<provider_id>")` / `list_providers` for `modes[]` (`id`, `label`, `description`), or `paseo provider ls --json` when only the CLI is available (`.modes == ""` means no modes; `.defaultMode` is the provider's default mode ID). Read each mode's `id`, `label`, and `description` to identify the provider's **bypass** mode (skips permission prompts / grants full unattended access without asking) and its **auto** mode (automatically approves or classifier-reviews routine actions while gating escalated/irreversible ones) — do not hardcode a provider-to-mode table or infer from UI fields like `colorTier`.
+  - *Whether the worker is sandboxed:* read the target provider's identity and metadata (`<provider_id>` / `label` from provider metadata, such as a `safehouse-*` provider, confirmed by `paseo provider diagnostic <provider_id> --json` if unclear). Plain providers without a sandbox wrapper are unsandboxed.
+  - *Captain or operator override:* any explicit mode ID or posture intent (such as explicit bypass on an unsandboxed VM) given by the captain or operator for this dispatch.
+- **Mode selection (single path, matching front-door posture):**
+  1. **No modes:** if the provider lists no modes, omit `--mode`. (If the captain explicitly asked for a named mode the provider does not list, stop and surface that mismatch rather than passing a flag Paseo will reject.)
+  2. **Override wins:** if the captain or operator specified a mode ID (from the provider's listed modes) or an explicit posture (e.g., bypass permissions on an unsandboxed VM), pass that mode.
+  3. **Sandboxed:** if the worker runs in a sandbox (e.g., `safehouse-*`), pass the provider's **bypass** mode.
+  4. **Unsandboxed:** otherwise pass the provider's **auto** mode if one exists; if the provider has no auto mode, omit `--mode` so it uses its own default.
+  - If the target posture requires a non-default mode ID that the available probe output cannot confirm without guessing (e.g., CLI-only `paseo provider ls --json` returns labels rather than IDs), stop and ask the captain rather than guessing.
 
 ```bash
 paseo run --no-wait \
@@ -146,34 +156,11 @@ paseo run --no-wait \
 
 - **JSON stdout fields:** `agentId` (UUID), `status` (`"created"|"running"`), `provider`, `cwd`, `title`.
 - **Exit codes & branching:**
-  - `0`: **parse stdout only** (stderr prints `Using workspace <id>` on exit `0`). Retain `agentId`, `workspaceId`, `spacedock.worker=$name`, `spacedock.epoch=$epoch`, `cwd`, and requested/returned provider, model, thinking, and mode in session memory. CLI `--no-wait` leaves `notifyOnFinish=false`. Before entering Verb 3 (`paseo wait`), run the post-spawn mode check:
-
-```bash
-inspect_json="$(paseo inspect "$agent_id" --json)" || exit 1
-actual_mode="$(printf '%s\n' "$inspect_json" | jq -r '.Mode // empty')"
-if [ -n "$mode_id" ] && [ "$actual_mode" != "$mode_id" ]; then
-  echo "MODE_MISMATCH requested=$mode_id actual=${actual_mode:-<empty>}" >&2
-  exit 1
-fi
-```
-
-    When `mode_id` is empty (`--mode` omitted for a modeless provider), skip equality failure so a daemon default (`""` or `"default"`) passes. If the check exits `1` (`MODE_MISMATCH`), do NOT enter Verb 3 `paseo wait`; route directly to `## Recovery Matrix` Row 9 (`ModeMismatch`).
+  - `0`: **parse stdout only** (stderr prints `Using workspace <id>` on exit `0`). Retain `agentId`, `workspaceId`, `spacedock.worker=$name`, `spacedock.epoch=$epoch`, `cwd`, and requested/returned provider, model, thinking, and mode in session memory before waiting. CLI `--no-wait` leaves `notifyOnFinish=false`.
   - `1`: `MISSING_PROVIDER`, `INVALID_OPTIONS`, `INVALID_THINKING_OPTION`, `WORKSPACE_NOT_FOUND`, `AGENT_CREATE_FAILED` — run `## Roster Reconciliation` for the current in-turn attempt `aK` (`spacedock.epoch={worker_base}-c{cycle}-a{K}`) to distinguish a lost create receipt (`aK` present in the inspect-filtered roster -> `## Recovery Matrix`) from a confirmed `spawn-error` (`aK` absent, even if an earlier attempt such as archived `a1` is present -> Row 8 directly before ordinary roster recovery).
 ```
 
-#### Verb 5 `--force` note (`skills/first-officer/references/paseo-fo-dispatch.md:101`)
-
-**Before:**
-```markdown
-Pass `--force` ONLY on explicit supersede of a running worker.
-```
-
-**After:**
-```markdown
-Pass `--force` ONLY on explicit supersede of a running worker or Recovery Matrix Row 9 (`ModeMismatch`).
-```
-
-#### Recovery Matrix (`skills/first-officer/references/paseo-fo-dispatch.md:145`)
+#### Recovery Matrix Row 8 (`skills/first-officer/references/paseo-fo-dispatch.md:145`)
 
 **Before:**
 ```markdown
@@ -182,8 +169,7 @@ Pass `--force` ONLY on explicit supersede of a running worker or Recovery Matrix
 
 **After:**
 ```markdown
-| 8 | `spawn-error` (`paseo run --no-wait` for current in-turn attempt `aK` exits `1` and Roster Reconciliation confirms no inspect-filtered row with `labels["spacedock.epoch"] == "{worker_base}-c{cycle}-a{K}"`, regardless of earlier attempts such as archived `a1`) | If `aK == a1`, retry ONCE in-turn as `a2` (`spacedock.epoch={worker_base}-c{cycle}-a2`, reusing workspace via Verb 1, omitting `--stamp`); if `aK == a2`, stop this entity & surface to captain (NO third create). |
-| 9 | `mode-mismatch` (post-spawn `paseo inspect` returns `Mode != requested mode_id` when `--mode` was requested) | `ModeMismatch`: do NOT enter Verb 3 `paseo wait`; archive the misconfigured worker (`paseo archive <id> --force --json`, obeying the Verb 5 cascade-archive guard), stop this entity, and surface requested vs actual `Mode`, provider, and `agentId` to the captain (0 retries). |
+| 8 | `spawn-error` (`paseo run --no-wait` for current in-turn attempt `aK` exits `1` and Roster Reconciliation confirms no inspect-filtered row with `labels["spacedock.epoch"] == "{worker_base}-c{cycle}-a{K}"`, regardless of earlier attempts such as archived `a1`) | If stderr reports a deterministic `"Invalid mode"` refusal, do NOT retry (0 retries): stop this entity & surface the error (provider, requested mode, and Paseo's reported available modes) to the captain. Otherwise, if `aK == a1`, retry ONCE in-turn as `a2` (`spacedock.epoch={worker_base}-c{cycle}-a2`, reusing workspace via Verb 1, omitting `--stamp`); if `aK == a2`, stop this entity & surface to captain (NO third create). |
 ```
 
 ### 4. Concrete doc diff for `docs/runtime-live-ci.md`
@@ -196,7 +182,8 @@ No user-facing docs under `docs/site/` or `README.md` describe Paseo permission 
 @@ -111,6 +111,12 @@ go test -tags live -count=1 -timeout 15m -run '^TestLivePaseo(Dispatch|Adoption)
  `TestLivePaseoAdoptionSmoke` stops the first officer mid-stage with `paseo stop`. Then it verifies that a fresh first officer adopts the live worker, advances state, and archives the worker.
  
- Override the binary, provider, first-officer provider, or thinking level with `SPACEDOCK_PASEO_BIN`, `SPACEDOCK_PASEO_LIVE_PROVIDER`, `SPACEDOCK_PASEO_LIVE_FO_PROVIDER`, and `SPACEDOCK_PASEO_LIVE_THINKING`.
+-Override the binary, provider, first-officer provider, or thinking level with `SPACEDOCK_PASEO_BIN`, `SPACEDOCK_PASEO_LIVE_PROVIDER`, `SPACEDOCK_PASEO_LIVE_FO_PROVIDER`, and `SPACEDOCK_PASEO_LIVE_THINKING`.
++Override the binary, provider, first-officer provider, worker mode override, or thinking level with `SPACEDOCK_PASEO_BIN`, `SPACEDOCK_PASEO_LIVE_PROVIDER`, `SPACEDOCK_PASEO_LIVE_FO_PROVIDER`, `SPACEDOCK_PASEO_LIVE_MODE`, and `SPACEDOCK_PASEO_LIVE_THINKING`.
 +
 +To test a Pi worker under a Codex first officer locally, set both provider variables:
 +
@@ -211,74 +198,63 @@ No user-facing docs under `docs/site/` or `README.md` describe Paseo permission 
 
 | Mechanism | Value AC served | Simplest alternative considered | Why alternative is insufficient |
 |---|---|---|---|
-| Pre-spawn provider mode check (`inspect_provider` / `list_providers` + `paseo provider ls --json` fallback) | AC-1, AC-2 | Hardcode "omit `--mode` for `pi`" in Verb 2 | Breaks on `safehouse-pi` and any future modeless provider, and still leaves unknown providers guessing `bypassPermissions`. |
-| Shipped runnable post-spawn mode check block in Verb 2 + Recovery Matrix Row 9 (`ModeMismatch`) | AC-3 | Prose-only note "compare `inspect.Mode` with request" | (1) Without Row 9, a live running worker with wrong `Mode` has no matrix decision and falls into Row 3 (`AdoptRunning` -> `paseo wait`); (2) prose-only instructions cannot be exercised deterministically under the Proof policy's no-prose-grep / instruction-file-read-quarantine rules, whereas a 5-line runnable block can be extracted and executed against stub `paseo` fixtures (same pattern as `skills/integration/survey_probe_test.go`). |
-| Extending `TestLivePaseoDispatchSmoke` (remove spoon-fed `--mode full-access`, assert FO tool-log `paseo run` argv + `inspect.Mode`, isolate `PI_CODING_AGENT_DIR` + stage skills when `pi/*` is selected) | AC-1, AC-2 | Create a separate Pi-only Paseo live test and CI workflow | Duplicates the isolated-daemon harness against "One proof owner per failure mode"; `TestLivePaseoDispatchSmoke` already supports `SPACEDOCK_PASEO_LIVE_FO_PROVIDER` and `SPACEDOCK_PASEO_LIVE_PROVIDER`. |
+| Descriptive self-probing mode rule in Verb 2 (one path over probed sandboxing, mode list/descriptions, and override) | AC-1, AC-2, AC-3 | Hardcode "omit `--mode` for `pi`" or a static provider-to-mode table | Breaks on `safehouse-pi` and new providers, misses the front-door sandboxed-vs-unsandboxed split, and ignores captain/operator overrides (including explicit bypass on an unsandboxed VM). |
+| Row 8 deterministic `"Invalid mode"` 0-retry guard | AC-1 | Keep unconditional `a1` -> `a2` retry on all `AGENT_CREATE_FAILED` errors | Retrying the exact same invalid `--mode` fails identically a second time instead of surfacing Paseo's `Available modes: ...` message immediately. |
+| Extending `TestLivePaseoDispatchSmoke` (remove spoon-fed `--mode full-access`, add optional `SPACEDOCK_PASEO_LIVE_MODE` override, assert FO tool-log `paseo run` argv + `inspect.Mode`, isolate `PI_CODING_AGENT_DIR` when `pi/*` is selected) | AC-1, AC-2, AC-3 | Create a separate Pi-only or mode-only Paseo live test | Duplicates the isolated-daemon harness against "One proof owner per failure mode"; `TestLivePaseoDispatchSmoke` already owns FO -> worker Paseo dispatch and supports `SPACEDOCK_PASEO_LIVE_FO_PROVIDER` and `SPACEDOCK_PASEO_LIVE_PROVIDER`. |
 
 ## Risk evidence
 
-Spike executed on 2026-12-04 against local Paseo `0.19.1` in a throwaway directory `/tmp/spike-paseo-dispatch-provider-permission-mode` (workspace `wks_3f1608c0b8197974`, label `spacedock.spike=pi-mode`, cleaned up and workspace archived afterward):
+Spikes executed on 2026-12-04 against local Paseo `0.19.1` in throwaway `/tmp` directories (all spike agents and workspaces archived and cleaned up afterward):
 
-1. **Pi with `--mode bypassPermissions` (reproduces today's failure):**
-   - Command: `paseo run --no-wait --workspace wks_3f1608c0b8197974 --provider pi/openai-codex/gpt-6-luna --mode bypassPermissions --title "spike-pi-with-mode" --label "spacedock.spike=pi-mode" --json "Reply with OK and stop."`
-   - Outcome: **hard refusal (`exit 1`) before launching Pi**; stdout empty; `paseo ls --all --global --label "spacedock.spike=pi-mode" --json` returned `[]`.
-   - Exact stderr:
-     ```text
-     Using workspace wks_3f1608c0b8197974
-     {
-       "error": {
-         "code": "AGENT_CREATE_FAILED",
-         "message": "Failed to create agent: Invalid mode 'bypassPermissions' for provider 'pi'. Available modes: (none)"
-       }
-     }
-     ```
-2. **Pi without `--mode`:**
-   - Command: identical except `--mode` omitted.
-   - Outcome: **passed Paseo's mode validation completely** (no `Invalid mode` error) and launched the `pi` RPC subprocess. On this workstation, the `pi` RPC process then exited `1` (`AGENT_CREATE_FAILED`) due to an unrelated pre-existing broken global extension in `~/.pi/agent/extensions/subspace-pi.ts`:
-     ```text
-     Failed to create agent: Pi RPC process exited with code 1 and signal null
-     Error: Failed to load extension "/Users/clkao/.pi/agent/extensions/subspace-pi.ts": Failed to load extension: Cannot find module '/Users/clkao/git/spacedock-research/spacedock-subspace/plugins/subspace-pi/index.ts'
-     ```
-   - Passing `--env PI_CODING_AGENT_DIR=<temp-dir>` on `paseo run` did not override the shared daemon's `~/.pi/agent` discovery, confirming that `TestLivePaseoDispatchSmoke` must set an isolated `PI_CODING_AGENT_DIR` (mirroring `auth.json` + `models.json` without host extensions, plus staged skills) on the **isolated daemon's own environment** when `pi/*` is used.
-   - Because the shared daemon's Pi RPC exited before creating an agent (`paseo ls` returned `[]`), a live `inspect.Mode` snapshot for a running Pi agent was not observed on this host; the isolated-daemon live test (`AC-1`) will capture it directly, and the post-spawn check guards equality with `[ -n "$mode_id" ]` so a `"default"` or empty `inspect.Mode` on a modeless provider never false-fails.
-3. **Provider-metadata surface findings (`0.19.1`):**
-   - MCP `list_providers` / `inspect_provider`: `isUnattended: true` is set ONLY on `antigravity` (`full-access`); `claude`, `safehouse-claude`, `codex`, and `safehouse-codex` omit `isUnattended` and mark their unattended mode with `colorTier: "dangerous"` (`bypassPermissions` for Claude, `full-access` for Codex); `pi` and `safehouse-pi` return `modes: []`.
-   - CLI `paseo provider ls --json`: emits `"modes"` as comma-separated display labels (`"Plan Mode, ..., Bypass"`, `"Default Permissions, Auto-review, Full Access"`) rather than mode IDs, and emits `"modes": ""` + `"defaultMode": "default"` for `pi` and `safehouse-pi`.
+1. **Deterministic invalid-mode refusal (cycle 1 on `pi`, cycle 2 on `codex`):**
+   - `pi` with `--mode bypassPermissions` (label `spacedock.spike=pi-mode`): hard refusal (`exit 1`), 0 agents created:
+     `AGENT_CREATE_FAILED`: `Failed to create agent: Invalid mode 'bypassPermissions' for provider 'pi'. Available modes: (none)`
+   - `codex` with `--mode bypassPermissions` (label `spacedock.spike=pi-mode-c2`): hard refusal (`exit 1`), 0 agents created:
+     `AGENT_CREATE_FAILED`: `Failed to create agent: Invalid mode 'bypassPermissions' for provider 'codex'. Available modes: auto, auto-review, full-access`
+   - Confirms Paseo validates `--mode` before spawning and never silently drops an invalid mode, justifying both the Row 8 0-retry guard and retaining requested/returned mode in the worker record without an extra mismatch handler.
+2. **Pi without `--mode` (cycle 1):**
+   - Omitting `--mode` cleared Paseo's mode validation and launched Pi RPC. On this workstation, Pi RPC then exited `1` because of an unrelated broken host extension in `~/.pi/agent/extensions/subspace-pi.ts`, and per-run `--env PI_CODING_AGENT_DIR=...` did not override the shared daemon's `~/.pi/agent` discovery. Therefore `TestLivePaseoDispatchSmoke` must set an isolated `PI_CODING_AGENT_DIR` (mirroring `auth.json` + `models.json` without host extensions, plus staged `skills/`) on the **isolated daemon's environment** when `pi/*` or `safehouse-pi/*` is selected.
+3. **Auto-mode spawn and host `paseo-safehouse` promotion (cycle 2, 2 short-lived agents, label `spacedock.spike=pi-mode-c2`, archived):**
+   - Spawning `codex/gpt-6-luna --mode auto-review` and `claude/claude-haiku-4-5 --mode auto` on a host with the `paseo-safehouse` plugin enabled succeeded (`exit 0`), and `paseo-safehouse` promoted the workers to `safehouse-codex` (`inspect.Mode == "full-access"`) and `safehouse-claude` (`inspect.Mode == "bypassPermissions"`). Ordinary ensigns without `paseo-safehouse.paseo-access=daemon` had no Paseo MCP tools (least-privilege sandbox), whereas Paseo-hosted FOs with daemon access have both `inspect_provider`/`list_providers` and the `paseo` CLI.
+   - Open risk for implementation/validation: in `TestLivePaseoDispatchSmoke` (which runs an isolated daemon without `paseo-safehouse`), an unsandboxed `codex` worker in `auto-review` writes both inside `codeWorktree` and to sibling `docs/smoke/.spacedock-state`. Codex's `auto-review` routes `on-request` approvals through its auto-reviewer subagent; if live validation observes a workspace-write hold on sibling `.spacedock-state`, CI can pass the explicit VM bypass override (`SPACEDOCK_PASEO_LIVE_MODE=bypass`, exercising AC-3) while AC-2's unsandboxed auto-mode selection is verified on the FO's `paseo run` argv and `inspect.Mode`.
+4. **Provider-metadata surface (`0.19.1`):**
+   - `inspect_provider` / `list_providers` exposes `modes[]` with `id`, `label`, and `description` for every provider (`pi`/`safehouse-pi` return `[]`).
+   - `paseo provider ls --json` exposes `.provider`, `.label` (e.g., `"Claude · Safehouse"`), `.defaultMode` (mode ID), and `.modes` (display labels, or `""` for modeless providers).
+   - `paseo provider diagnostic <provider> --json` distinguishes default binaries (`Command source: default`) from sandbox wrappers (`Command source: override`, `~/.paseo/safehouse/launchers/...sh`).
 
 ## Out of scope
 
-Pi's own permission model; non-Paseo Pi dispatch (`--host pi`); which mode a Claude or Codex worker should use beyond "the provider's unattended mode"; adding a Pi installation or second job to `.github/workflows/paseo-live-e2e.yml`; fixing unrelated host-global `~/.pi/agent/extensions/`.
+Pi's own permission model; non-Paseo dispatch (`--host pi`, `--host claude`, `--host codex`); adding a Pi installation or second job to `.github/workflows/paseo-live-e2e.yml`; fixing unrelated host-global `~/.pi/agent/extensions/`; changing Paseo itself to emit structured mode IDs in `paseo provider ls --json`.
 
 ## Expected surface and tolerance
 
-Estimate net LOC change: +190, across 6 files (approx. +209 insertions, -19 deletions).
+Estimate net LOC change: +90, across 5 files (approx. +105 insertions, -15 deletions).
 
 | File | Est. insertions | Est. deletions | Net LOC | Purpose |
 |---|---:|---:|---:|---|
-| `skills/first-officer/references/paseo-fo-dispatch.md` | +28 | -5 | +23 | Pre-spawn mode-selection rule, runnable post-spawn mode check in Verb 2, Verb 5 `--force` note, Recovery Matrix Row 9 |
-| `skills/integration/paseo_mode_check_test.go` | +95 | 0 | +95 | Deterministic fixture executing the shipped post-spawn check block from `paseo-fo-dispatch.md` (`survey_probe_test.go` pattern) |
-| `internal/ensigncycle/paseo_live_smoke_test.go` | +35 | -5 | +30 | Remove spoon-fed `--mode full-access` from `foPrompt`; assert FO tool-log `paseo run` argv and `wi.Mode` for Pi vs Codex/Claude |
-| `internal/ensigncycle/paseo_live_helpers_test.go` | +28 | -4 | +24 | Isolated `PI_CODING_AGENT_DIR` (auth + `models.json` + staged skills) and `pi` precondition wiring when `pi/*` is selected |
-| `internal/ensigncycle/paseo_live_controls_test.go` | +17 | -4 | +13 | Provider-aware `paseoRunArgs` + `paseoLiveEnv` `piHome` wiring + offline unit cases in `TestPaseoLiveConfigEnvAndRunArgs` / `TestPaseoRunJSONAndPreconditions` |
-| `docs/runtime-live-ci.md` | +6 | -1 | +5 | Local Pi-under-Paseo smoke command example |
+| `skills/first-officer/references/paseo-fo-dispatch.md` | +12 | -1 | +11 | Descriptive self-probing mode rule in Verb 2; deterministic `"Invalid mode"` 0-retry guard in Row 8 |
+| `internal/ensigncycle/paseo_live_smoke_test.go` | +40 | -4 | +36 | Remove spoon-fed `--mode full-access` from `foPrompt`; support optional `SPACEDOCK_PASEO_LIVE_MODE` override; assert FO tool-log `paseo run` argv and `wi.Mode` across modeless, sandboxed/unsandboxed, and override cases |
+| `internal/ensigncycle/paseo_live_helpers_test.go` | +27 | -3 | +24 | Wire `SPACEDOCK_PASEO_LIVE_MODE` into `paseoDaemon`; isolated `PI_CODING_AGENT_DIR` (`auth.json` + `models.json` + staged `skills/`) when `pi/*` or `safehouse-pi/*` is selected |
+| `internal/ensigncycle/paseo_live_controls_test.go` | +20 | -6 | +14 | `paseoLiveEnv` `piHome` wiring + provider-aware `paseoRunArgs` for harness FO launch + offline unit cases in `TestPaseoLiveConfigEnvAndRunArgs` |
+| `docs/runtime-live-ci.md` | +6 | -1 | +5 | Document `SPACEDOCK_PASEO_LIVE_MODE` and local Pi-under-Paseo smoke command |
 
-- **Tolerance:** net LOC within ±60 (+130 to +250 net LOC); at most +1 additional test helper file (max 7 files).
+- **Tolerance:** net LOC within ±35 (+55 to +125 net LOC); at most +1 additional file (max 6 files, e.g. if `.github/workflows/paseo-live-e2e.yml` needs `SPACEDOCK_PASEO_LIVE_MODE=bypass` on the unsandboxed CI VM).
 - **Declared observable semantic changes:**
-  - *Paseo FO runtime dispatch:* Verb 2 selects `--mode` from the target provider's mode list (omitting `--mode` when empty), verifies `inspect.Mode` whenever `--mode` was requested, and routes a mismatch to Recovery Matrix Row 9 (`ModeMismatch`: `--force` archive + stop entity for captain, 0 retries) instead of entering `paseo wait`.
-- **Protected unchanged boundaries:** No changes to `spacedock` CLI grammar, `spacedock dispatch build --host paseo` JSON schema/envelope, entity YAML frontmatter or stored state formats, zero-sidecar/zero-entity-body-worker-write invariant, non-Paseo host adapters, or `paseo-ensign-runtime.md`.
+  - *Paseo FO runtime dispatch:* Verb 2 resolves `--mode` from probed provider properties (no modes -> omit `--mode`; captain/operator override wins, including explicit bypass on an unsandboxed VM; sandboxed -> bypass mode; unsandboxed -> auto mode where one exists, else omit `--mode`), keeping requested/returned mode in session memory. Recovery Matrix Row 8 stops with `0` retries on a deterministic `"Invalid mode"` refusal.
+- **Protected unchanged boundaries:** No changes to `spacedock` CLI grammar, `spacedock dispatch build --host paseo` JSON schema/envelope, entity YAML frontmatter or stored state formats, zero-sidecar/zero-entity-body-worker-write invariant, Verb 5 `--force` rules, non-Paseo host adapters, or `paseo-ensign-runtime.md`.
 
 ## Acceptance criteria
 
 Each AC names a property of the finished entity, not a stage action, and how it is verified.
 
-**AC-1 (VALUE) - A Pi worker dispatched through Paseo starts with no `--mode`, and the dispatch reaches a valid stage report.**
-Verified by: targeted local live run of `TestLivePaseoDispatchSmoke` with `SPACEDOCK_PASEO_LIVE_FO_PROVIDER=codex/<codex.exec>` and `SPACEDOCK_PASEO_LIVE_PROVIDER=pi/<pi-model>` (against an isolated Paseo daemon with isolated `PI_CODING_AGENT_DIR`): the FO's recorded `paseo run` tool-call argv in `paseo logs <foID> --filter tools --json` contains no `--mode`, the worker commits `receipt.txt` and `## Stage Report: implementation`, and archives cleanly. Falsifier: passing `--mode bypassPermissions` reproduces the spiked `AGENT_CREATE_FAILED: Invalid mode 'bypassPermissions' for provider 'pi'. Available modes: (none)` refusal and fails the argv assertion.
+**AC-1 (VALUE) - A Pi (or other modeless) worker dispatched through Paseo starts with no `--mode` and reaches a valid stage report, while a deterministic `"Invalid mode"` refusal stops with 0 retries.**
+Verified by: targeted local live run of `TestLivePaseoDispatchSmoke` with `SPACEDOCK_PASEO_LIVE_FO_PROVIDER=codex/<codex.exec>` and `SPACEDOCK_PASEO_LIVE_PROVIDER=pi/<pi-model>` (isolated Paseo daemon + isolated `PI_CODING_AGENT_DIR`, `SPACEDOCK_PASEO_LIVE_MODE` unset): the FO's recorded `paseo run` tool-call argv in `paseo logs <foID> --filter tools --json` contains no `--mode`, the worker commits `receipt.txt` and `## Stage Report: implementation`, and archives cleanly (`a1` only). Falsifier: passing `--mode bypassPermissions` reproduces `AGENT_CREATE_FAILED: Invalid mode 'bypassPermissions' for provider 'pi'. Available modes: (none)` and fails the argv assertion; removing the Row 8 `"Invalid mode"` 0-retry clause causes a deterministic invalid-mode refusal to attempt `a2` instead of escalating immediately.
 
-**AC-2 (VALUE) - A Claude or Codex worker still gets its provider's unattended mode.**
-Verified by: `TestLivePaseoDispatchSmoke` with default `codex/<codex.exec>` (and `--mode` no longer spoon-fed in `foPrompt`) records `--mode full-access` in the FO's `paseo run` tool-call argv and `inspect.Mode == "full-access"` on the spawned worker, plus unit cases in `TestPaseoLiveConfigEnvAndRunArgs` covering `codex/*` (`full-access`), `claude/*` (`bypassPermissions`), and `pi/*` (no `--mode`). Falsifier: omitting `--mode` for Codex or passing `bypassPermissions` fails the tool-log argv assertion, `inspect.Mode` equality, or `paseo run` itself.
+**AC-2 (VALUE) - Without an override, a Paseo first officer probes sandboxing and provider modes so a sandboxed worker gets its provider's bypass mode and an unsandboxed worker gets its provider's auto mode where one exists (otherwise omitting `--mode`).**
+Verified by: `TestLivePaseoDispatchSmoke` with `SPACEDOCK_PASEO_LIVE_MODE` unset (no `--mode` in `foPrompt`): (a) unsandboxed `codex/<codex.exec>` (isolated daemon without `paseo-safehouse`) records Codex's auto mode (`--mode auto-review` or `--mode auto`, NOT `full-access` and NOT `bypassPermissions`) in the FO's `paseo run` argv and matching `inspect.Mode`; (b) local live run with a sandboxed provider (`SPACEDOCK_PASEO_LIVE_PROVIDER=safehouse-codex/<codex.exec>` or `safehouse-claude/<model>`) records the provider's bypass mode (`--mode full-access` / `--mode bypassPermissions`) and matching `inspect.Mode`. Falsifier: reversing the sandboxed/unsandboxed selection or hardcoding bypass for unsandboxed `codex` fails the FO argv and `inspect.Mode` assertions.
 
-**AC-3 - A worker whose returned mode differs from the requested one is not treated as a clean spawn.**
-Verified by: `TestPaseoPostSpawnModeCheck` (`skills/integration/paseo_mode_check_test.go`), which extracts the shipped post-spawn check block from `skills/first-officer/references/paseo-fo-dispatch.md` and runs it against stub `paseo` fixtures: requested `full-access` with `inspect.Mode == "auto-review"` or empty/null `Mode` exits `1` with `MODE_MISMATCH` (routing to Recovery Matrix Row 9 instead of `paseo wait`); exact match exits `0`; omitted `mode_id=""` with `inspect.Mode == "default"` or `""` exits `0`. Falsifier: removing the `[ "$actual_mode" != "$mode_id" ]` check, changing `.Mode` to `.mode`, or dropping the `[ -n "$mode_id" ]` guard flips the corresponding fixture case red.
+**AC-3 (VALUE) - A captain or operator override wins over the default sandboxed/unsandboxed posture — including explicit bypass on an unsandboxed host or VM — for any provider that supports modes.**
+Verified by: `TestLivePaseoDispatchSmoke` with `SPACEDOCK_PASEO_LIVE_PROVIDER=codex/<codex.exec>` (unsandboxed isolated daemon) and `SPACEDOCK_PASEO_LIVE_MODE=bypass` (instructing the FO that the captain requests explicit bypass permissions on this unsandboxed VM): the FO's `paseo run` argv passes `--mode full-access`, `inspect.Mode == "full-access"`, and the worker commits `receipt.txt` + `## Stage Report: implementation` and archives cleanly. Falsifier: ignoring the override in Verb 2 causes the FO to fall back to unsandboxed auto mode (`auto-review`/`auto`), failing the `full-access` argv and `inspect.Mode` assertions.
 
 ## Test plan
 
@@ -286,17 +262,17 @@ Verified by: `TestPaseoPostSpawnModeCheck` (`skills/integration/paseo_mode_check
 
 | AC | Primary proof owner | Type | Distinct falsifying edit | Estimated cost / complexity |
 |---|---|---|---|---|
-| AC-1 | `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) with `SPACEDOCK_PASEO_LIVE_FO_PROVIDER=codex/<codex.exec> SPACEDOCK_PASEO_LIVE_PROVIDER=pi/<pi-model>` | Live local (isolated Paseo daemon + isolated `PI_CODING_AGENT_DIR`) | Inject `--mode bypassPermissions` into the FO's `paseo run` call for `pi/*` -> `AGENT_CREATE_FAILED` + argv check fails | 1 FO + 1 Pi worker (~2–4 min, ~10–30k tokens); local validation only (see CI note below) |
-| AC-2 | `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) default `codex/<codex.exec>` + `TestPaseoLiveConfigEnvAndRunArgs` (`internal/ensigncycle/paseo_live_controls_test.go`) | Live local & CI (`paseo-live-e2e.yml`) + deterministic unit | Drop `--mode` derivation for `codex/*` (or pass `bypassPermissions`) -> FO argv check and `wi.Mode == "full-access"` fail; `paseoRunArgs` table fails | 1 FO + 1 Codex worker (~2–4 min, ~10–30k tokens); unit <1s |
-| AC-3 | `TestPaseoPostSpawnModeCheck` (`skills/integration/paseo_mode_check_test.go`, `survey_probe_test.go` extraction shape) | Deterministic fixture (`go test ./...`) | Mutate `.Mode` to `.mode`, remove `!=` check, or drop `[ -n "$mode_id" ]` -> mismatch, silent-drop, or omitted-mode fixture fails | <1s, 0 tokens, runs in offline CI |
-| Harness controls | `TestPaseoLiveConfigEnvAndRunArgs` & `TestPaseoRunJSONAndPreconditions` (`internal/ensigncycle/paseo_live_controls_test.go`) | Deterministic unit (`go test ./...`) | Leak `PI_CODING_AGENT_DIR` when unset or fail to pass isolated `piHome` when `pi/*` is selected -> env/precondition table fails | <1s, 0 tokens |
+| AC-1 | `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) with `SPACEDOCK_PASEO_LIVE_FO_PROVIDER=codex/<codex.exec> SPACEDOCK_PASEO_LIVE_PROVIDER=pi/<pi-model>` (+ one-off live invalid-mode check for Row 8 during validation) | Live local (isolated Paseo daemon + isolated `PI_CODING_AGENT_DIR`) | Inject `--mode bypassPermissions` for `pi/*` -> `AGENT_CREATE_FAILED` + argv check fails; drop Row 8 `"Invalid mode"` guard -> `a2` retry attempted | 1 FO + 1 Pi worker (~2–4 min, ~10–30k tokens); local validation only |
+| AC-2 | `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) with `SPACEDOCK_PASEO_LIVE_MODE` unset: unsandboxed `codex/<codex.exec>` (local & CI) + sandboxed `safehouse-codex/<codex.exec>` (local with `paseo-safehouse`) | Live local & CI (`paseo-live-e2e.yml`) | Hardcode `full-access` for unsandboxed `codex` or pass auto for `safehouse-codex` -> FO argv + `inspect.Mode` assertions fail | 1 FO + 1 worker per arm (~2–4 min, ~10–30k tokens each) |
+| AC-3 | `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) with `SPACEDOCK_PASEO_LIVE_PROVIDER=codex/<codex.exec> SPACEDOCK_PASEO_LIVE_MODE=bypass` | Live local (and CI if unsandboxed Codex requires explicit VM bypass for sibling `.spacedock-state`) | Drop captain/operator override precedence in Verb 2 -> FO emits auto mode instead of `full-access`, failing argv + `inspect.Mode` assertions | 1 FO + 1 Codex worker (~2–4 min, ~10–30k tokens) |
+| Harness controls | `TestPaseoLiveConfigEnvAndRunArgs` & `TestPaseoRunJSONAndPreconditions` (`internal/ensigncycle/paseo_live_controls_test.go`) | Deterministic unit (`go test ./...`) | Leak `PI_CODING_AGENT_DIR` when unset, omit `piHome` when set, or pass `--mode` on `pi/*` in `paseoRunArgs` -> unit table fails | <1s, 0 tokens, offline CI |
 
-**Why extend `TestLivePaseoDispatchSmoke` instead of adding a new Pi lane:**
+**Why extend `TestLivePaseoDispatchSmoke` instead of adding new test files:**
 - `TestLivePaseoDispatchSmoke` already owns isolated-daemon FO -> worker Paseo dispatch and already reads `SPACEDOCK_PASEO_LIVE_FO_PROVIDER` and `SPACEDOCK_PASEO_LIVE_PROVIDER`.
-- Removing the spoon-fed `--mode full-access` from `foPrompt` turns `TestLivePaseoDispatchSmoke` into a true behavioral proof of `paseo-fo-dispatch.md`'s mode-selection rule for BOTH Codex (default) and Pi (override).
-- When `workerProvider` or `foProvider` starts with `pi/` or `safehouse-pi/`, `startIsolatedPaseoDaemon` mirrors `auth.json` and `models.json` into `<canonicalRoot>/pi-agent` (no host `extensions/`), stages `skills/` into `<canonicalRoot>/pi-agent/skills` so worktree-scoped Pi ensigns load `ensign` cleanly, and passes `PI_CODING_AGENT_DIR=<canonicalRoot>/pi-agent` to the isolated daemon's `Env`.
+- Removing the spoon-fed `--mode full-access` from `foPrompt` and adding optional `SPACEDOCK_PASEO_LIVE_MODE` turns `TestLivePaseoDispatchSmoke` into a single behavioral proof owner for AC-1 (Pi/modeless), AC-2 (unsandboxed/sandboxed self-probe), and AC-3 (explicit VM bypass override).
+- When `workerProvider` or `foProvider` starts with `pi/` or `safehouse-pi/`, `startIsolatedPaseoDaemon` mirrors `auth.json` and `models.json` into `<canonicalRoot>/pi-agent` (excluding host `extensions/`), stages `skills/` into `<canonicalRoot>/pi-agent/skills`, and passes `PI_CODING_AGENT_DIR=<canonicalRoot>/pi-agent` to the isolated daemon's `Env`.
 
-**CI availability disclosure:** `.github/workflows/paseo-live-e2e.yml` currently installs `@openai/codex` and `@getpaseo/cli` (not `pi`), so CI exercises AC-2 directly under `CI-E2E-CODEX` while AC-1 is proved by the targeted local live run during validation (requiring local `paseo`, `codex`, and `pi` with valid auth). Because the diff touches `skills/first-officer/references/paseo-fo-dispatch.md`, the `paseo-live` lane is required green per Proof policy (in addition to `go test ./...`, `go test ./... -race`, and `internal/contractlint`).
+**CI availability disclosure:** `.github/workflows/paseo-live-e2e.yml` currently installs `@openai/codex` and `@getpaseo/cli` (neither `pi` nor `paseo-safehouse`), so CI exercises unsandboxed `codex` directly under `CI-E2E-CODEX`, while Pi (AC-1), `safehouse-*` (AC-2 sandboxed arm), and the local override check (AC-3) are proved by targeted local live runs during validation (requiring local `paseo`, `codex`, `pi`, and `paseo-safehouse`). Because the diff touches `skills/first-officer/references/paseo-fo-dispatch.md`, the `paseo-live` lane is required green per Proof policy alongside `go test ./...`, `go test ./... -race`, and `internal/contractlint`.
 
 ### Feedback Cycles
 
@@ -314,3 +290,16 @@ Verified by: `TestPaseoPostSpawnModeCheck` (`skills/integration/paseo_mode_check
 ### Summary
 
 Completed ideation and live Paseo `0.19.1` spike for provider-aware permission modes. The spike proved Paseo rejects `--mode bypassPermissions` on `pi` with `AGENT_CREATE_FAILED` before spawning Pi, revealed that `isUnattended` is only set on `antigravity` while Claude/Codex use `colorTier: "dangerous"` and CLI `paseo provider ls --json` emits display labels rather than IDs, and surfaced the isolated `PI_CODING_AGENT_DIR` requirement for Pi live smoke runs. Updated the task body with the mode-selection rule, exact before/after wording for `paseo-fo-dispatch.md` (Verb 2, Verb 5, Recovery Matrix Row 9), `docs/runtime-live-ci.md` doc diff, net LOC estimate (+190 across 6 files), ACs, and test plan.
+
+## Stage Report: ideation (cycle 2)
+
+- DONE: A descriptive mode rule the first officer probes for itself: sandboxed -> the provider's bypass mode; unsandboxed -> the provider's auto mode where one exists (otherwise the provider default); no modes -> no `--mode`; captain or operator override wins, including explicit bypass on an unsandboxed VM. Each probed property names its source.
+  Replaced the cycle-1 two-branch/colorTier/table design in place with one descriptive self-probing selection path mirroring `internal/cli/frontdoor.go:461-479`, `:747-760`, and `internal/cli/pi.go:323-326`, naming the exact Paseo probe source for available modes (`inspect_provider`/`list_providers` + `paseo provider ls --json`), sandboxing (`<provider_id>`/`label` + `paseo provider diagnostic`), and captain/operator override.
+- DONE: Before/after wording for paseo-fo-dispatch.md Verb 2 and Row 8, with AC-3, Row 9 and the extracted-block test removed, and the ACs rewritten so one AC covers the sandboxed/unsandboxed split and one the override.
+  Wrote exact before/after blocks for `paseo-fo-dispatch.md` Verb 2 and Recovery Matrix Row 8 (adding the 0-retry guard on deterministic `"Invalid mode"` refusals, confirmed by a cycle-2 spike on `codex` + `claude` labelled `spacedock.spike=pi-mode-c2` and archived); removed the old mode-mismatch AC, Row 9, Verb 5 edit, and `paseo_mode_check_test.go`; rewrote `## Acceptance criteria` into AC-1 (Pi/modeless + Row 8 no-retry), AC-2 (sandboxed/unsandboxed split), and AC-3 (captain/operator override including unsandboxed VM bypass).
+- DONE: A re-estimated net LOC and file count below the previous +190, with the test plan updated.
+  Re-estimated surface at +90 net LOC (+105 / -15, tolerance ±35) across 5 files (down from +190 across 6 files) and updated the Test plan to cover AC-1, AC-2, AC-3, and offline harness controls through `TestLivePaseoDispatchSmoke` and `TestPaseoLiveConfigEnvAndRunArgs`.
+
+### Summary
+
+Revised the ideation spec in place for feedback cycle 2 to match the captain's descriptive self-probing direction and front-door parity (`frontdoor.go` / `pi.go`), and applied all three first-officer findings. A two-agent Paseo `0.19.1` spike (labelled `spacedock.spike=pi-mode-c2`, archived and cleaned up) confirmed deterministic `AGENT_CREATE_FAILED: Invalid mode` refusal on `codex` and showed host `paseo-safehouse` promoting unsandboxed requests to `safehouse-*` bypass mode, reinforcing why requested/returned mode stays in the worker record without a mismatch kill row. Net estimated surface dropped from +190 across 6 files to +90 across 5 files.
