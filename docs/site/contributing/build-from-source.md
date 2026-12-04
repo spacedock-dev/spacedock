@@ -4,6 +4,9 @@ Use this when you're working on Spacedock itself. It builds the launcher from th
 development branch and loads the plugin from your checkout, so local changes take
 effect immediately. For a normal install, see [Install Spacedock](../get-started/install.md).
 
+Building needs Go 1.26 or newer, the version `go.mod` declares. A Go 1.21 or
+later `go` command downloads the newer toolchain automatically when it needs to.
+
 1. **Clone and build.**
 
     ```bash
