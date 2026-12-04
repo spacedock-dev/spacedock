@@ -3,11 +3,14 @@
 package release
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // shaPinnedRef is an action reference pinned to a full 40-hex commit SHA.
@@ -133,25 +136,179 @@ func TestWorkflowsSetUpCurrentNode(t *testing.T) {
 	}
 }
 
-// TestDocsWorkflowIsReadOnly fails if the docs build check regains write access
-// or a publish step: the published site is built by the landing repository.
+// docsDeployActions are the action names that publish a Pages site.
+var docsDeployActions = []string{"deploy-pages", "upload-pages-artifact", "actions-gh-pages"}
+
+// docsWorkflowViolations returns every way the docs workflow could publish or
+// write: a top-level or job permission other than read/none (or read-all), a
+// job that inherits the repository default token because neither it nor the
+// workflow sets permissions, a `run:` that deploys with gh-deploy or pushes to
+// gh-pages, or a Pages deploy action. It also requires a `mkdocs build
+// --strict` step. The workflow is parsed, so spacing and flow style do not
+// hide a grant.
+func docsWorkflowViolations(content string) []string {
+	var wf map[string]any
+	if err := yaml.Unmarshal([]byte(content), &wf); err != nil {
+		return []string{"cannot parse docs workflow YAML: " + err.Error()}
+	}
+	var bad []string
+	topPerms, hasTop := wf["permissions"]
+	if hasTop {
+		bad = append(bad, permissionViolations("top-level", topPerms)...)
+	}
+	jobs, _ := wf["jobs"].(map[string]any)
+	if len(jobs) == 0 {
+		return append(bad, "docs workflow has no jobs")
+	}
+	checkUses := func(where string, v any) {
+		uses, _ := v.(string)
+		for _, action := range docsDeployActions {
+			if strings.Contains(uses, action) {
+				bad = append(bad, where+" uses "+uses+"; the published site is built by the landing repository")
+			}
+		}
+	}
+	strict := false
+	for _, name := range sortedKeys(jobs) {
+		where := "job " + name
+		job, ok := jobs[name].(map[string]any)
+		if !ok {
+			bad = append(bad, where+" is not a mapping")
+			continue
+		}
+		if perms, ok := job["permissions"]; ok {
+			bad = append(bad, permissionViolations(where, perms)...)
+		} else if !hasTop {
+			bad = append(bad, where+" sets no permissions and the workflow sets none, so it gets the repository default token")
+		}
+		checkUses(where, job["uses"])
+		steps, _ := job["steps"].([]any)
+		for i, raw := range steps {
+			step, _ := raw.(map[string]any)
+			stepWhere := where + " step " + strconv.Itoa(i+1)
+			checkUses(stepWhere, step["uses"])
+			run, _ := step["run"].(string)
+			if strings.Contains(run, "gh-deploy") || strings.Contains(run, "gh-pages") {
+				bad = append(bad, stepWhere+" runs a gh-pages deploy: "+strconv.Quote(strings.TrimSpace(run)))
+			}
+			if strings.Contains(run, "mkdocs build") && strings.Contains(run, "--strict") {
+				strict = true
+			}
+		}
+	}
+	if !strict {
+		bad = append(bad, "docs workflow no longer runs `mkdocs build --strict`")
+	}
+	return bad
+}
+
+// permissionViolations accepts `read-all`, an empty map, or a map whose every
+// value is read or none. Anything else, including `write-all` and an empty
+// `permissions:` value, is a violation.
+func permissionViolations(where string, v any) []string {
+	switch p := v.(type) {
+	case string:
+		if p == "read-all" {
+			return nil
+		}
+		return []string{where + " permissions are " + strconv.Quote(p) + ", not read-only"}
+	case map[string]any:
+		var bad []string
+		for _, scope := range sortedKeys(p) {
+			if level, _ := p[scope].(string); level != "read" && level != "none" {
+				bad = append(bad, where+" grants "+scope+": "+fmt.Sprint(p[scope]))
+			}
+		}
+		return bad
+	default:
+		return []string{where + " permissions value " + fmt.Sprint(v) + " is not read-only"}
+	}
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// TestDocsWorkflowIsReadOnly fails if the docs build check could write to the
+// repository or publish a site: the published site is built by the landing
+// repository.
 func TestDocsWorkflowIsReadOnly(t *testing.T) {
 	content, ok := readWorkflowFiles(t)["docs.yml"]
 	if !ok {
 		t.Fatal("docs.yml not found")
 	}
-	if strings.Contains(content, "contents: write") {
-		t.Error("docs.yml grants `contents: write`; the strict build check needs `contents: read` only")
+	for _, msg := range docsWorkflowViolations(content) {
+		t.Error("docs.yml: " + msg)
 	}
-	if !strings.Contains(content, "contents: read") {
-		t.Error("docs.yml does not declare `contents: read`")
+}
+
+// docsFixture is a minimal read-only docs build workflow; the rejection table
+// mutates it one property at a time.
+const docsFixture = `name: docs
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: pip install -r docs/requirements.txt
+      - run: mkdocs build --strict
+`
+
+func docsMutation(t *testing.T, old, new string) string {
+	t.Helper()
+	if !strings.Contains(docsFixture, old) {
+		t.Fatalf("docsFixture has no %q", old)
 	}
-	for _, needle := range []string{"actions-gh-pages", "publish_branch", "gh-pages"} {
-		if strings.Contains(content, needle) {
-			t.Errorf("docs.yml still references %q; GitHub Pages is not served for this repository", needle)
+	return strings.Replace(docsFixture, old, new, 1)
+}
+
+// TestDocsReadOnlyGuardRejects proves docsWorkflowViolations reads the parsed
+// workflow: every write grant, deploy step and deploy action is caught however
+// it is spelled, and the strict build must stay.
+func TestDocsReadOnlyGuardRejects(t *testing.T) {
+	const extraJob = "\n  publish:\n    runs-on: ubuntu-latest\n"
+	rejected := map[string]string{
+		"top-level write-all":       docsMutation(t, "jobs:\n", "permissions: write-all\njobs:\n"),
+		"top-level contents write":  docsMutation(t, "jobs:\n", "permissions:\n  contents: write\njobs:\n"),
+		"job write-all":             docsMutation(t, "    permissions:\n      contents: read\n", "    permissions: write-all\n"),
+		"job pages write":           docsMutation(t, "      contents: read\n", "      contents: read\n      pages: write\n"),
+		"job id-token write":        docsMutation(t, "      contents: read\n", "      contents: read\n      id-token: write\n"),
+		"contents write, 2 spaces":  docsMutation(t, "      contents: read\n", "      contents:  write\n"),
+		"flow-style contents write": docsMutation(t, "    permissions:\n      contents: read\n", "    permissions: {contents: write}\n"),
+		"extra job with write":      docsFixture + extraJob[1:] + "    permissions:\n      contents: write\n    steps:\n      - run: echo hi\n",
+		"extra job, default token":  docsFixture + extraJob[1:] + "    steps:\n      - run: echo hi\n",
+		"mkdocs gh-deploy step":     docsMutation(t, "      - run: mkdocs build --strict\n", "      - run: mkdocs build --strict\n      - run: mkdocs gh-deploy --force\n"),
+		"git push to gh-pages":      docsMutation(t, "      - run: mkdocs build --strict\n", "      - run: mkdocs build --strict\n      - run: |\n          git push origin HEAD:gh-pages\n"),
+		"deploy-pages action":       docsMutation(t, "      - run: mkdocs build --strict\n", "      - run: mkdocs build --strict\n      - uses: actions/deploy-pages@v4\n"),
+		"upload-pages-artifact":     docsMutation(t, "      - run: mkdocs build --strict\n", "      - run: mkdocs build --strict\n      - uses: actions/upload-pages-artifact@v3\n"),
+		"actions-gh-pages":          docsMutation(t, "      - run: mkdocs build --strict\n", "      - run: mkdocs build --strict\n      - uses: peaceiris/actions-gh-pages@v4\n"),
+		"strict build removed":      docsMutation(t, "mkdocs build --strict", "mkdocs build"),
+		"unparsable":                docsFixture + "  bad: [\n",
+	}
+	for name, content := range rejected {
+		if got := docsWorkflowViolations(content); len(got) == 0 {
+			t.Errorf("%s: not flagged", name)
 		}
 	}
-	if !strings.Contains(content, "mkdocs build --strict") {
-		t.Error("docs.yml no longer runs `mkdocs build --strict`")
+	allowed := map[string]string{
+		"fixture":                docsFixture,
+		"contents none":          docsMutation(t, "contents: read", "contents: none"),
+		"empty job permissions":  docsMutation(t, "    permissions:\n      contents: read\n", "    permissions: {}\n"),
+		"top-level read-all":     docsMutation(t, "jobs:\n", "permissions: read-all\njobs:\n"),
+		"top-level read, no job": strings.Replace(docsMutation(t, "jobs:\n", "permissions:\n  contents: read\njobs:\n"), "    permissions:\n      contents: read\n", "", 1),
+	}
+	for name, content := range allowed {
+		if got := docsWorkflowViolations(content); len(got) != 0 {
+			t.Errorf("%s: flagged: %v", name, got)
+		}
 	}
 }
