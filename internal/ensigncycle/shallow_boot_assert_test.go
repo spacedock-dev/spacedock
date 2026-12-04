@@ -100,10 +100,9 @@ func gatherShallowBootObservation(t *testing.T, workflowRoot, teamRoot string, f
 	if _, err := os.Stat(fx.gateEntityArchivePath(workflowRoot)); err == nil {
 		o.gateArchived = true
 	}
-	// A worktree created for the gate entity is a dispatch fingerprint. The default
-	// ensign worker_key is spacedock-ensign, so the dir would be
-	// .worktrees/spacedock-ensign-gate-check; glob loosely on the slug to catch any
-	// worker_key.
+	// A worktree created for the gate entity is a dispatch fingerprint
+	// (.worktrees/gate-check); glob loosely on the slug to also catch a
+	// pre-recorded legacy path.
 	if matches, _ := filepath.Glob(filepath.Join(workflowRoot, ".worktrees", "*gate-check*")); len(matches) > 0 {
 		o.gateWorktreeCreated = true
 	}

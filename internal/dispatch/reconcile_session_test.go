@@ -83,7 +83,7 @@ func TestReconcileForeignTeamNeverPoisonsRoster(t *testing.T) {
 	f.writeTeamConfigFile("team-newer-decoy", "decoy-session-zzz",
 		[]claudeteam.ReconcileMember{
 			{Name: "team-lead", AgentType: "team-lead", Model: "m"},
-			{Name: "spacedock-ensign-release-notes-local-summary-implementation",
+			{Name: "release-notes-local-summary-implementation",
 				AgentType: "spacedock:ensign", Model: "m"},
 		}, 0) // mtime = now (newest)
 
@@ -115,14 +115,14 @@ func TestReconcileSessionMatchedDiscovery(t *testing.T) {
 	f.writeTeamConfigFile("team-session-match", currentSessionID,
 		[]claudeteam.ReconcileMember{
 			{Name: "team-lead", AgentType: "team-lead", Model: "m"},
-			{Name: "spacedock-ensign-release-notes-local-summary-implementation",
+			{Name: "release-notes-local-summary-implementation",
 				AgentType: "spacedock:ensign", Model: "m"},
 		}, 10*time.Minute) // older mtime than the decoy below
 	// Decoy: foreign session, NEWER mtime. mtime would pick this; session-id must not.
 	f.writeTeamConfigFile("team-newer-decoy", "decoy-session-zzz",
 		[]claudeteam.ReconcileMember{
 			{Name: "team-lead", AgentType: "team-lead", Model: "m"},
-			{Name: "spacedock-ensign-alive-implementation",
+			{Name: "alive-implementation",
 				AgentType: "spacedock:ensign", Model: "m"},
 		}, 0)
 
@@ -280,7 +280,7 @@ func TestReconcileGateSuppressesEvenWithPopulatedRoster(t *testing.T) {
 			return claudeteam.ReconcileTeamState{
 				TeamName: "", // sentinel → rosterTrusted == false
 				Members: []claudeteam.ReconcileMember{
-					{Name: "spacedock-ensign-release-notes-local-summary-implementation",
+					{Name: "release-notes-local-summary-implementation",
 						AgentType: "spacedock:ensign", Model: "m"},
 				},
 			}, nil

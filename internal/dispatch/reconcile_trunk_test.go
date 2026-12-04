@@ -105,7 +105,7 @@ func newTrunkFixture(t *testing.T, trunk string) *trunkFixture {
 	cfgPath := filepath.Join(home, ".claude", "teams", teamName, "config.json")
 	writeFile(t, cfgPath, teamConfigJSON(teamName, []claudeteam.ReconcileMember{
 		{Name: "team-lead", AgentType: "team-lead", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-yaml-parser-migration-implementation",
+		{Name: "yaml-parser-migration-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
 	}))
 
