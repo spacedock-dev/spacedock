@@ -109,7 +109,7 @@ func parseActionPins(file, content string, shas map[string]map[string]string) ([
 
 // belowNode24Minimum returns the pins in the given set that are pinned below
 // their recorded node24-minimum major. Pins for actions absent from the oracle
-// map (the exempt pages actions) are ignored.
+// map are ignored.
 func belowNode24Minimum(pins []actionPin) []actionPin {
 	var below []actionPin
 	for _, p := range pins {

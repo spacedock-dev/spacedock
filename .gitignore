@@ -6,8 +6,9 @@ __pycache__/
 # goreleaser build output (binaries, tarballs, checksums, generated cask).
 dist/
 
-# MkDocs build output. The docs Pages workflow rebuilds `site/` from `docs/site/`
-# + mkdocs.yml on every run; it is a generated artifact, never committed.
+# MkDocs build output. The `mkdocs build --strict` check (docs.yml in CI, or run
+# locally) writes `site/` from `docs/site/` + mkdocs.yml; it is a generated
+# artifact, never committed.
 /site/
 
 # Split-root state checkouts are linked worktrees on an orphan state branch, never
