@@ -300,6 +300,8 @@ Verified by: `TestPaseoPostSpawnModeCheck` (`skills/integration/paseo_mode_check
 
 ### Feedback Cycles
 
+1. 2026-12-04, ideation, revise (CL, direct chat). Direction: a descriptive mode rule the first officer probes for itself, matching the front door (`internal/cli/frontdoor.go:461-479`, `:747-760`, `internal/cli/pi.go:323-326`): a sandboxed worker gets the provider's bypass mode; an unsandboxed worker gets the provider's auto mode where the harness has one; a provider with no modes gets no `--mode`; the captain or operator can override, including an explicit bypass on a VM without a sandbox. First-officer findings carried with it: drop AC-3 and Recovery Matrix Row 9 (no silent drop was observed); one selection path, not MCP plus CLI; Row 8 does not retry a deterministic `Invalid mode` refusal.
+
 ## Stage Report: ideation
 
 - DONE: A spike that records what Paseo does today when a `pi` or `safehouse-pi` worker is started with `--mode bypassPermissions` (refusal with its exact error, or a silent drop shown by `inspect.Mode`), and the same spike without `--mode`.
