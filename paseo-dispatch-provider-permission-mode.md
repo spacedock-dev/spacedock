@@ -2,7 +2,7 @@
 title: Paseo dispatch passes only a permission mode the worker's provider supports
 status: ideation
 source: "CL, 2026-12-04: Pi workers are launched through Paseo with permission mode bypass, which Pi does not support"
-started:
+started: 2026-12-04T22:39:45Z
 completed:
 verdict:
 score:
