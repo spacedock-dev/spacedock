@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:pg0rzafy5htxakrp2wve9fve:ideation:attempt-1:revision-1",
+  "question": "Approve the ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:pg0rzafy5htxakrp2wve9fve:ideation:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/b49e8e52220eb4c99a74560a6f83b0e8c891d247/worker-key-and-worktree-prefix-cleanup.md",
+      "rev": "sha256:0f514f5c30646f29b24f787de4234a758ad5b43d9c62631a3be8b525e078eced",
+      "mediaType": "text/markdown",
+      "summary": "Recommend approve: pure removal, net -317 lines across 18 files (+164/-481). Fresh stamps create .worktrees/{slug}; recorded worktree: paths are kept; legacy spacedock-ensign- worker names stop resolving (CL, 2026-12-04); capWorkerName, decompose and resolveSlugToken are deleted. Reader inventory covers code, skills, docs and Compass; no user-visible doc names the path. AC-1 and AC-2 fixtures fail on today's stamp.go."
+    }
+  ]
+}

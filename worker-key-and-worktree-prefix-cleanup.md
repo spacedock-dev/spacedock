@@ -35,6 +35,27 @@ gates:
               application:
                 target-stage: ideation
                 state: consumed
+        - id: gate:pg0rzafy5htxakrp2wve9fve:ideation
+          stage: ideation
+          attempts:
+            - id: gate-attempt:pg0rzafy5htxakrp2wve9fve-ideation-1
+              briefing:
+                id: briefing:pg0rzafy5htxakrp2wve9fve:ideation:attempt-1:revision-1
+                digest: sha256:4a460c7931a0ea90e41e8d4eed6f447830bce9d204da58f2fb98c536879f0a73
+                room-ref: '@review/ideation/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:pg0rzafy5htxakrp2wve9fve:ideation:1
+                briefing: briefing:pg0rzafy5htxakrp2wve9fve:ideation:attempt-1:revision-1
+                by: person:captain
+                at: "2026-12-04T22:51:00.711129Z"
+                decision: approve
+                reason: |-
+                    Approve ideation: CL said "approve worker_key" for briefing:pg0rzafy5htxakrp2wve9fve:ideation:attempt-1:revision-1 (sha256:4a460c7931a0ea90e41e8d4eed6f447830bce9d204da58f2fb98c536879f0a73).
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: implementation
+                state: pending
 ---
 
 Worktrees are named after their task, the way workers already are, so `.worktrees/` reads as a list of tasks and no code or skill text carries the retired `worker_key` concept.
