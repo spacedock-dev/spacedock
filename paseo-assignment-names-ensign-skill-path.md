@@ -1,6 +1,6 @@
 ---
 title: A Paseo assignment tells the worker where the ensign skill is
-status: ideation
+status: implementation
 source: "CL, 2026-12-04: field report from a Pi first officer on another host; Codex workers dispatched through Paseo had no ensign skill and improvised the Stage Report format"
 started: 2026-12-05T07:00:21Z
 completed:
@@ -74,7 +74,7 @@ gates:
                     source: CL, direct chat with the first officer, 2026-12-04
               application:
                 target-stage: implementation
-                state: pending
+                state: consumed
 ---
 
 A worker dispatched through Paseo can load the ensign skill on any host, because its assignment names where the skill files are. Its stage report then has the canonical format on the first try.
