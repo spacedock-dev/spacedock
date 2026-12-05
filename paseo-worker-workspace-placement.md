@@ -1,6 +1,6 @@
 ---
 title: Paseo workers run in a workspace chosen by their stage, not by the first matching directory
-status: ideation
+status: implementation
 source: "CL, 2026-12-04: the binding's find-or-create matches any workspace with the repo root as cwd; a sprint driver's workers belong in its own workspace; a granted ideation prototype belongs in its own worktree"
 started: 2026-12-04T23:09:11Z
 completed:
@@ -86,7 +86,7 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
               application:
                 target-stage: implementation
-                state: pending
+                state: consumed
 ---
 
 A first officer that dispatches through Paseo places workers by stage: non-worktree stages run in the dispatching first officer's own workspace (`$PASEO_WORKSPACE_ID`), while worktree stages (and granted ideation prototypes) share one hidden (`--background`) workspace per task rooted at the canonical repository root and keyed by title `spacedock:{slug}`. Workers run as background agents by default, receive any assigned worktree in the dispatch assignment, reconcile strictly by `spacedock.worker` / `spacedock.epoch` labels rather than `Cwd`, and are archived per stage; the task's hidden workspace is archived only when the task's worktree is removed (merge or teardown).
