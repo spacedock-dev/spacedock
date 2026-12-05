@@ -12,6 +12,31 @@ issue:
 pr:
 mod-block:
 id: c1xh3pb50kjq2w2hx4155gr4
+gates:
+    version: 1
+    records:
+        - id: gate:c1xh3pb50kjq2w2hx4155gr4:backlog
+          stage: backlog
+          attempts:
+            - id: gate-attempt:c1xh3pb50kjq2w2hx4155gr4-backlog-1
+              briefing:
+                id: briefing:c1xh3pb50kjq2w2hx4155gr4:backlog:attempt-1:revision-1
+                digest: sha256:ae1a624ec2a886410890e6cdbb221b39a45a9ae4ca97718ab748cea2f65130bf
+                room-ref: '@review/backlog/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:c1xh3pb50kjq2w2hx4155gr4:backlog:1
+                briefing: briefing:c1xh3pb50kjq2w2hx4155gr4:backlog:attempt-1:revision-1
+                by: agent:first-officer
+                at: "2026-12-05T07:00:07.956832Z"
+                decision: approve
+                reason: Approve backlog under CL's conn for the 0.29.0-pre1 tasks (Paseo-related and Codex install).
+                conn:
+                    quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
+                    source: CL, direct chat with the first officer, 2026-12-04
+              application:
+                target-stage: ideation
+                state: pending
 ---
 
 After `spacedock install --host codex` reports success, a Codex session on that host can load the Spacedock skills, and `spacedock doctor` fails when it cannot.

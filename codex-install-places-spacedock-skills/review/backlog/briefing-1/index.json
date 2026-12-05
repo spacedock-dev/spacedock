@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:c1xh3pb50kjq2w2hx4155gr4:backlog:attempt-1:revision-1",
+  "question": "Approve this backlog task for ideation?",
+  "artifacts": [
+    {
+      "id": "artifact:c1xh3pb50kjq2w2hx4155gr4:backlog:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/2a394d470ea4f979156a13ac60260cba35ca3943/codex-install-places-spacedock-skills.md",
+      "rev": "sha256:4947c5cf3be61be1b2a7c3f4baa9b8692a79682e4e6aedd8e5f3933e1179e3da",
+      "mediaType": "text/markdown",
+      "summary": "Backlog gate, filed 2026-12-04 from a Pi first officer's field report on Paseo dispatch; part of the 0.29.0-pre1 Paseo fixes."
+    }
+  ]
+}
