@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:z2g8fst91a8ftjyqpxfcnjzc:backlog:attempt-1:revision-1",
+  "question": "Approve this backlog task for ideation?",
+  "artifacts": [
+    {
+      "id": "artifact:z2g8fst91a8ftjyqpxfcnjzc:backlog:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/b08d141857ffb1dff0b0197d07b15478393f0c2b/paseo-assignment-names-ensign-skill-path.md",
+      "rev": "sha256:17c11561381e26d03add0f412b07686efa2ae19f19f27d39a010405fae2c96a8",
+      "mediaType": "text/markdown",
+      "summary": "Backlog gate, filed 2026-12-04 from a Pi first officer's field report on Paseo dispatch; part of the 0.29.0-pre1 Paseo fixes."
+    }
+  ]
+}

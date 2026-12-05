@@ -12,6 +12,31 @@ issue:
 pr:
 mod-block:
 id: z2g8fst91a8ftjyqpxfcnjzc
+gates:
+    version: 1
+    records:
+        - id: gate:z2g8fst91a8ftjyqpxfcnjzc:backlog
+          stage: backlog
+          attempts:
+            - id: gate-attempt:z2g8fst91a8ftjyqpxfcnjzc-backlog-1
+              briefing:
+                id: briefing:z2g8fst91a8ftjyqpxfcnjzc:backlog:attempt-1:revision-1
+                digest: sha256:f3690d5e7c170a050514275132bef5b2be3ca1407a94057cbf3f105952a8d38c
+                room-ref: '@review/backlog/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:z2g8fst91a8ftjyqpxfcnjzc:backlog:1
+                briefing: briefing:z2g8fst91a8ftjyqpxfcnjzc:backlog:attempt-1:revision-1
+                by: agent:first-officer
+                at: "2026-12-05T07:00:00.261303Z"
+                decision: approve
+                reason: Approve backlog under CL's conn for the 0.29.0-pre1 tasks (Paseo-related and Codex install).
+                conn:
+                    quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
+                    source: CL, direct chat with the first officer, 2026-12-04
+              application:
+                target-stage: ideation
+                state: pending
 ---
 
 A worker dispatched through Paseo can load the ensign skill on any host, because its assignment names where the skill files are. Its stage report then has the canonical format on the first try.
