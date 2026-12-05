@@ -56,60 +56,65 @@ gates:
                     Via: CL, direct chat with the first officer, 2026-12-04.
 ---
 
-A first officer that dispatches through Paseo puts each worker in a predictable workspace: the dispatching first officer's own workspace for a stage without a worktree, and a separate hidden workspace for a worktree. Two first officers working in the same repository, for example a project first officer and one driving a sprint, never place workers in each other's workspaces.
+A first officer that dispatches through Paseo gives every dispatched worker its own dedicated hidden (`--background`) Paseo workspace rooted at the canonical repository root, runs the worker as a background agent by default, names any assigned worktree in the dispatch assignment, reconciles workers by `spacedock.worker` / `spacedock.epoch` labels rather than `Cwd`, and archives both the worker and its dedicated workspace on closeout. Two first officers working in the same repository never place workers in each other's workspaces or in their own workspace.
 
 ## Problem
 
-- **Verb 1 matches by directory only.** `skills/first-officer/references/paseo-fo-dispatch.md` (Pre-Spawn step 2, Verb 1) sets `code_cwd` to the repository root for a stage without a worktree, then reuses "an active `WorkspaceRow` whose canonical `cwd` equals `$code_cwd`". On 2026-12-04, 8 active workspaces in project `prj_d8edf163a62d3477` had the `spacedock-v1` root as `cwd` (`manager`, `pi-ux`, `Harness support`, `OSR 032 readme`, `overlay-contribution ideation` and others). A first officer following the binding literally puts its ideation worker in whichever one matches first, possibly another session's.
-- **The binding already depends on a shared workspace without choosing it.** Its cascade-archive guard (`paseo-fo-dispatch.md:105`) says "all non-worktree stages share the repo-root workspace" and that archiving a parent kills every child in the same workspace. With an arbitrary match, the parent whose archive kills the worker can be an unrelated session.
-- **The intended placement is written down only in a roadmap note.** `_roadmap/paseo-backend/workspace-role-topology.md:26,32` recommends: ensigns in a stage without a worktree share the first officer's workspace, and a worktree is adopted with `workspace create --isolation local --background` and archived at teardown. Neither rule reached the binding.
-- **A first officer driving a sprint in its own workspace** (the "Commander" of `_roadmap/paseo-backend/dispatch-sprint-execution.md`, a convention, not a Spacedock primitive) should get its workers in its own workspace too. The rule must follow from "the dispatching first officer's workspace", with no special role.
-- **Ideation sometimes needs a prototype.** The ideation stage has no worktree, and its spike rule (`docs/dev/README.md:153`, scratch naming at `:307`) assumes a throwaway checkout. When an ideation worker needs a prototype that edits code, it has no defined place to do it: not the repo root it shares with the first officer, and not an unrequested worktree.
+- **Verb 1 matches by directory only.** `skills/first-officer/references/paseo-fo-dispatch.md` (Pre-Spawn step 2, Verb 1) reuses the first active `WorkspaceRow` whose canonical `cwd` equals `$code_cwd`. On 2026-12-04, 8 active workspaces in project `prj_d8edf163a62d3477` shared the `spacedock-v1` repository root (`manager`, `pi-ux`, `Harness support`, `OSR 032 readme`, `overlay-contribution ideation`, and others). A dispatching first officer following the binding literally drops its worker into whichever unrelated session's workspace matches first.
+- **Worktree-rooted Paseo workspaces break split-root writes under sandboxes.** Adopting `.worktrees/spacedock-ensign-{slug}` as the Paseo workspace path confines a sandboxed agent (under `paseo-safehouse` or a provider-native workspace sandbox) to that linked worktree, leaving the sibling `{workflow_dir}/.spacedock-state` checkout read-only.
+- **Dispatched workers clutter visible workspaces and lack workspace teardown.** Verb 1 creates visible workspaces (`background: false`), spawns visible agents, and Verb 5 archives only the agent — never the worker's workspace.
+- **Reconciliation filters by `Cwd`.** `## Roster Reconciliation` currently rejects any worker whose `inspect.Cwd != expected_cwd`, where `expected_cwd` is the task worktree path. When a worker's Paseo workspace is rooted at the repository root while its assignment names the worktree, `Cwd` filtering drops the live worker and triggers duplicate spawns.
+- **Ideation prototypes lack a concise grant boundary.** An ideation worker has no worktree; without a brief rule in the binding and ensign adapter, it has no defined boundary against editing repo-root code or creating an unrequested worktree.
 
 ## Proposed approach
 
-Three workspace-placement rules replace first-match directory lookup in `skills/first-officer/references/paseo-fo-dispatch.md`, paired with a one-bullet ideation prototype rule in `skills/ensign/references/paseo-ensign-runtime.md`. Every rule is worded around **the dispatching first officer** with no role names, and requires zero Go production code changes.
+Replace first-match directory lookup and worktree-rooted workspaces in `skills/first-officer/references/paseo-fo-dispatch.md` with **one uniform placement rule** for all dispatched workers, paired with a one-bullet ideation prototype rule in `skills/ensign/references/paseo-ensign-runtime.md`. Every rule is worded around **the dispatching first officer** with no role names, and requires zero Go production code changes (`spacedock dispatch build --host paseo --stamp` already names the assigned worktree path and branch in the emitted assignment).
 
-### 1. Rule 1 — Stage without a worktree (dispatching first officer's own workspace)
+### 1. Placement rule — Own hidden repo-root workspace, background agent by default
 
-When `frontmatter.worktree` is empty (and no ideation prototype is granted), `code_cwd` is the canonical repository root, and the worker runs in **the dispatching first officer's own workspace**:
+1. **Dedicated hidden workspace at `$repo_root`:** For every dispatched worker (non-worktree stage, worktree stage, or granted ideation prototype), Verb 1 creates a dedicated hidden workspace rooted at canonical `git -C {workflow_dir} rev-parse --show-toplevel`:
+   ```bash
+   paseo workspace create --isolation local --background --path "$repo_root" [--project "$project_id"] --title "$description" --json
+   ```
+   The 2026-12-04 Safehouse 0.5.2 spike confirmed Paseo 0.19.1 permits multiple active `--background` workspaces at `$repo_root` with distinct `workspaceId`s, omits them from plain `paseo workspace ls --json`, and returns them from `paseo workspace ls --background --json`. Dispatched workers never reuse an existing workspace by `cwd` and never run in the dispatching first officer's own workspace (`$PASEO_WORKSPACE_ID`).
+2. **Worktree named in the assignment, not in Paseo workspace `--path`:** Spacedock still owns Git worktrees (`--stamp` for worktree stages; direct `git worktree add` for granted ideation prototypes). The assignment tells the worker its code worktree and branch (`All CODE reads and writes MUST use paths under <worktree>`), while the Paseo workspace root stays at `$repo_root`.
+3. **Decision on unsandboxed workers — use the same `$repo_root` rule (one rule for all workers):**
+   - **Sibling state checkout under native sandboxes:** Even without `paseo-safehouse`, providers such as `codex/*` enforce workspace-scoped write sandboxes (`workspace-write` outside `--mode full-access`); rooting the Paseo workspace at `$repo_root` covers both `.worktrees/...` and `{workflow_dir}/.spacedock-state` under one root without `--add-dir` workarounds.
+   - **Plugin-wrapped sandboxes are transparent to provider names:** On Safehouse 0.5.2 with the experimental wrap setting, a standard provider such as `antigravity/gemini-4-neon` is wrapped via `metadata["paseo-safehouse.route"] = "wrap"` without any `safehouse-` prefix in `--provider` (observed directly on this ideation worker). Branching placement on whether the provider string looks sandboxed is brittle and wrong.
+   - **Simpler lifecycle and reconciliation:** One rule removes mode branching, lets reconciliation match uniformly by `spacedock.worker` / `spacedock.epoch` labels without `Cwd` filtering, and guarantees every worker's workspace is dedicated and safe to archive at Verb 5 closeout.
+4. **Background agent by default (MCP vs CLI surface):**
+   - **MCP (`create_agent`):** Pass `workspaceId: "$worker_workspace_id"` and `background: true` explicitly. This sets `agent.background = true` even when the dispatching first officer is visible (`background: false`), as verified on this worker (`2b697815`, `background: true`, spawned by visible FO `ba80b875`, `background: false`).
+   - **CLI-only (`paseo run --no-wait`):** Verified on Paseo 0.19.1 that `paseo run` has `--workspace` and `--cwd` but **no `--background` flag** (and `paseo agent update` has no `--background` flag). `paseo run` inherits `agent.background` from `$PASEO_AGENT_ID` (caller visibility), NOT from `--workspace`. Placing the worker in Verb 1's `--background` workspace still hides both the workspace and the agent from default `paseo workspace ls` and `paseo ls` (`--background` / `--all` required to list either), **but** a visible CLI-only first officer produces `agent.background: false` until upstream Paseo CLI adds `paseo run --background`. Verb 2 documents this exact CLI gap and prefers MCP `create_agent(..., background: true)` when MCP tools are available.
+5. **Reconciliation by labels, not `Cwd`:** Roster Reconciliation matches workers by `spacedock.worker={worker_base}`, `labels["spacedock.epoch"]` matching `{worker_base}-c{cycle}-a*`, and `frontmatter.started` / `inspect.CreatedAt` ordering, retaining each row's `workspaceId` from `paseo ls --all --global --json` (because `paseo inspect` omits `workspaceId`). It never filters on `inspect.Cwd`.
+6. **Closeout archives both worker and dedicated workspace:** Verb 5 runs `paseo archive "$agent_id" --json` followed by `paseo workspace archive "$worker_workspace_id" --json` (idempotent, `removedDirectory: false`, leaving `$repo_root` and any Git worktree untouched) after verifying `$worker_workspace_id != "$PASEO_WORKSPACE_ID"`. Never archive `$PASEO_AGENT_ID` or `$PASEO_WORKSPACE_ID`.
+7. **Granted ideation prototypes (compact binding lines + one ensign bullet):** An ideation worker runs without a worktree and must not edit repo-root code or create an unrequested worktree; if it proposes a throwaway prototype in `## Stage Report`, the dispatching first officer grants or refuses reversible local prototypes directly (escalating only for external/irreversible side effects or major scope expansion). On grant, create `git -C "$repo_root" worktree add -b "prototype/$slug" "$repo_root/.worktrees/prototype-$slug"` (keeping `frontmatter.worktree` empty), dispatch like any other worker (own hidden `$repo_root` workspace via Verb 1, naming `.worktrees/prototype-$slug` and `prototype/$slug` in assignment notes, labelled `spacedock.worker=${name}-proto` / `spacedock.epoch=${name}-proto-c${cycle}-a1`), and before `gate prepare` archive the worker and its workspace (Verb 5) and remove `.worktrees/prototype-$slug` and `prototype/$slug`.
 
-1. **Observed lookup field (from the 2026-12-04 spike on Paseo 0.19.1):** `paseo inspect "$PASEO_AGENT_ID" --json` **omits `workspaceId`**. The dispatching first officer reads its own `workspaceId` from `paseo ls --all --global --json` (matching `id == "$PASEO_AGENT_ID"` → `.workspaceId`), or `snapshot.workspaceId` from MCP `get_agent_status($PASEO_AGENT_ID)` when operating via MCP.
-2. **Same-repo guard:** Verify `paseo inspect "$PASEO_AGENT_ID" --json` `.Cwd` (unshortened canonical path, unlike `ls`'s `~`-shortened `cwd`) equals `$code_cwd`. When it matches, reuse that `workspaceId` directly—even when other active workspaces share `$code_cwd`.
-3. **Fallback:** Fall back to `paseo workspace ls --json` directory matching (creating a local workspace if absent) ONLY when `$PASEO_AGENT_ID` is unset (the dispatching first officer is not itself a Paseo agent) or its `.Cwd != $code_cwd` (cross-repo dispatch).
+### 2. Before/after wording for `skills/first-officer/references/paseo-fo-dispatch.md`
 
-### 2. Rule 2 — Worktree stage (hidden workspace, teardown, and Safehouse interim rule)
+*(Keeps `references/paseo-ensign-runtime.md` and `references/ensign-shared-core.md` out of `paseo-fo-dispatch.md` so `TestBootResidentDeferredLoadPointsResolve` stays green, and avoids all role names.)*
 
-When `frontmatter.worktree` is non-empty (or a granted prototype worktree is active), `code_cwd` is the canonical worktree path:
-
-1. **Hidden find-or-create:** The spike proved plain `paseo workspace ls --json` omits `--background` workspaces. Verb 1 Mode B MUST query `paseo workspace ls --background --json` to match an active `WorkspaceRow` whose canonical `cwd == $code_cwd`, and when none matches, create one with `paseo workspace create --isolation local --background --path "$code_cwd" [--project "$project_id"] --title "$description" --json`.
-2. **Teardown archival:** When a task or prototype worktree is removed, after archiving its workers (Verb 5): look up the worktree's `workspaceId` via `paseo workspace ls --background --json` before deleting the directory, remove the Git worktree (`git worktree remove <path>`), then run `paseo workspace archive "$workspace_id" --json` (idempotent; leaves `--isolation local` directories untouched with `removedDirectory: false`, so Git keeps ownership of `git worktree remove`). NEVER archive the dispatching first officer's own workspace.
-3. **Interaction with `paseo-safehouse` (2026-12-04 context — condition-gated, self-retiring interim rule):** Under `paseo-safehouse`, `< 0.5.1` blocks Git inside adopted worktrees, and `0.5.1+` grants the shared `.git` directory read-write while keeping sibling worktrees—including split-root `{workflow_dir}/.spacedock-state`—read-only unless a per-workspace `.safehouse` `add-dirs` line or per-repository Safehouse setting grants write. Adding an untracked `.safehouse` file into every task worktree would break `HasValidNewReport`'s clean-worktree check and duplicate Paseo's planned per-repository setting. Instead, Pre-Spawn step 5 carries a compact, self-retiring interim rule honoring CL's 2026-12-04 choice:
-   - **Trigger (all three required):** (a) the worker provider is `safehouse-*`, (b) the workflow is split-root (`state:` checkout outside the worktree), AND (c) no Safehouse write grant covers `{state_checkout}`.
-   - **Interim placement:** Place the worktree-stage worker in the dispatching first officer's repo-root workspace (Rule 1's workspace) instead of a hidden worktree workspace; the worker still confines all code reads, writes, and commits to the assigned worktree path in the dispatch artifact.
-   - **Reconciliation and teardown safety:** Roster Reconciliation accepts `inspect.Cwd == expected_cwd` OR (`inspect.Provider` starts with `safehouse-` in a split-root workflow AND `inspect.Cwd == canonical_repo_root`). Worktree teardown archives ONLY a workspace whose `cwd == expected_cwd` (never the dispatching first officer's repo-root workspace).
-   - **Automatic retirement:** Once `paseo-safehouse` `0.5.1+` carries a per-repository or `.safehouse` write grant for `{state_checkout}`, trigger (c) becomes false and the worker uses Rule 2's hidden worktree workspace without further contract edits.
-
-### 3. Rule 3 — Prototype during ideation (grant authority, direct `git worktree`, pre-gate teardown)
-
-- **No unrequested code edits or worktrees during ideation:** An ideation worker running in the dispatching first officer's workspace MUST NOT edit repo-root code or create its own worktree. If ideation requires a throwaway code prototype to test an unverified mechanism, the worker proposes its purpose, bounded scope, and throwaway status in `## Stage Report: ideation` (with zero code edits) and ends its turn.
-- **Grant authority (first officer, not captain):** **The dispatching first officer grants or refuses directly.** A throwaway local prototype is fully reversible (local branch + local worktree + hidden workspace, deleted before `gate prepare`, never pushed or merged) and aligns with `first-officer-shared-core.md` ("Do obvious reversible work without ceremony") and `docs/dev/README.md` (`ideation` spike discipline). The dispatching first officer escalates to the captain before granting ONLY if the prototype incurs external/irreversible side effects or significant cost/scope expansion.
-- **Direct `git worktree`, NOT a new `dispatch build --stamp` mode:** `dispatch build --stamp` is strictly for durable stage-owned worktrees stamped into entity frontmatter `worktree:` on branch `refs/heads/{slug}`. Adding a `--prototype` flag would add Go CLI grammar for a throwaway checkout that MUST NOT stamp `frontmatter.worktree` or collide with `refs/heads/{slug}`. Instead, on grant the dispatching first officer:
-  1. Archives the proposing ideation worker (Verb 5).
-  2. Runs `git -C "$repo_root" worktree add -b "prototype/$slug" "$repo_root/.worktrees/prototype-$slug"` (entity frontmatter `worktree:` stays empty).
-  3. Adopts `$repo_root/.worktrees/prototype-$slug` as a hidden workspace via Verb 1 Mode B (or Pre-Spawn step 5's Safehouse interim rule when applicable).
-  4. Runs `${SPACEDOCK_BIN:-spacedock} dispatch build --host paseo` (omitting `--stamp`), appends scope notes naming `.worktrees/prototype-$slug` and branch `prototype/$slug`, confining code edits strictly to that worktree, and requiring findings in the entity body (`## Risk evidence` / `## Proposed approach`) plus a path-scoped stage report commit. Spawns via Verb 2 with `--label "spacedock.worker=${name}-proto"` and `--label "spacedock.epoch=${name}-proto-c${cycle}-a1"` so the prototype run does not consume the main ideation worker's `a1`/`a2` retry budget or collide with repo-root reconciliation.
-  5. **Mandatory pre-gate teardown (before `gate prepare`):** Wait for completion (Verb 3), verify findings are committed in the entity body and repo root `git status --porcelain` is clean, archive the prototype worker (Verb 5), look up the hidden prototype workspace via `paseo workspace ls --background --json`, remove `.worktrees/prototype-$slug` (`git worktree remove`, adding `--force` only after confirming no unrecorded findings remain in uncommitted prototype scratch), delete `prototype/$slug` (`git branch -D "prototype/$slug"`), and archive the hidden prototype workspace (`paseo workspace archive "$proto_ws_id" --json`). Confirm `.worktrees/prototype-$slug`, `refs/heads/prototype/$slug`, any active workspace for that path, and `frontmatter.worktree` are all absent/empty before `gate prepare`.
-
-### 4. Before/after wording for `skills/first-officer/references/paseo-fo-dispatch.md`
-
-*(Note: keeps `references/paseo-ensign-runtime.md` and `references/ensign-shared-core.md` out of `paseo-fo-dispatch.md` so `TestBootResidentDeferredLoadPointsResolve` stays green, and avoids all role names.)*
-
-#### Pre-Spawn steps 2, 3, and 5 (`skills/first-officer/references/paseo-fo-dispatch.md:24-30`)
+#### Common CLI Invariants — Workspace location (`skills/first-officer/references/paseo-fo-dispatch.md:15`)
 
 **Before:**
 
 ```markdown
+- **Workspace location:** Paseo creates worktrees under `~/.paseo/worktrees/` with `--isolation worktree`. Spacedock owns the task worktree. Adopt `code_cwd` with `--isolation local`.
+```
+
+**After:**
+
+```markdown
+- **Workspace location:** Paseo creates worktrees under `~/.paseo/worktrees/` with `--isolation worktree`. Spacedock owns the task worktree. Give each worker its own hidden `--isolation local --background` workspace at canonical `$repo_root`; the assignment names any task worktree.
+```
+
+#### Pre-Spawn (`skills/first-officer/references/paseo-fo-dispatch.md:21-30`)
+
+**Before:**
+
+```markdown
+## Pre-Spawn Worktree, Project-ID, and Safehouse Handling
+
+1. **Build envelope & compute epoch:** Compute `cycle = 1 + count(### Feedback Cycles entries for stage S)` and `attempt` (`1` initially, `2` on single retry). Run `${SPACEDOCK_BIN:-spacedock} dispatch build --host paseo [--stamp] --workflow-dir {workflow_dir} --entity-path {entity_path} --stage {stage} --checklist-file -` (include `--stamp` on initial entry; omit `--stamp` on retry to reuse the existing worktree; always omit `--bare-mode`). Retain `name` (`{worker_base}`), `description`, `dispatch_file_path`, and `prompt`. Set `epoch="${name}-c${cycle}-a${attempt}"`.
 2. **Resolve physical `code_cwd` from structured status** (never parse the dispatch body):
    - Run `${SPACEDOCK_BIN:-spacedock} status --workflow-dir {workflow_dir} --read {entity_path} --json` and read `frontmatter.worktree`.
    - If non-empty: join relative paths against `git -C {workflow_dir} rev-parse --show-toplevel`, keep absolute paths as-is, and canonicalize symlinks (`realpath` / `pwd -P`) to produce `code_cwd`.
@@ -122,13 +127,12 @@ When `frontmatter.worktree` is non-empty (or a granted prototype worktree is act
 **After:**
 
 ```markdown
-2. **Resolve physical `code_cwd` and workspace mode from structured status** (never parse the dispatch body):
-   - Run `${SPACEDOCK_BIN:-spacedock} status --workflow-dir {workflow_dir} --read {entity_path} --json` and read `frontmatter.worktree`.
-   - **Worktree stage** (`frontmatter.worktree` non-empty, or a granted ideation prototype worktree `.worktrees/prototype-{slug}`): join relative paths against `git -C {workflow_dir} rev-parse --show-toplevel`, keep absolute paths as-is, and canonicalize symlinks (`realpath` / `pwd -P`) to produce `code_cwd`. Use Verb 1 Mode B (dedicated hidden workspace), unless step 5's Safehouse interim rule routes the worker to Mode A.
-   - **Non-worktree stage** (`frontmatter.worktree` empty and no granted prototype): set `code_cwd` to canonical `git -C {workflow_dir} rev-parse --show-toplevel`. Use Verb 1 Mode A (the dispatching first officer's own workspace).
-3. **Spacedock owns worktrees:** Never pass `--isolation worktree` or `--new-workspace worktree` to Paseo (Git exits 128 on an occupied branch or creates a mismatched branch). For Mode B worktree stages, adopt the existing physical `code_cwd` as a hidden workspace (`workspace ls --background` then `workspace create --isolation local --background`). Paseo classifies an adopted Git worktree as `isolation: "worktree"` while keeping exact `cwd` and `background: true`.
-4. **Project ID:** When Mode A fallback or Mode B creates a new workspace, resolve `project_id` by matching canonical `git -C {workflow_dir} rev-parse --show-toplevel` against `path` in `paseo project ls --json` (`[{projectId, name, kind, path}]`). When matched, pass `--project "$project_id"` to `workspace create`; when unmatched (for example a fresh isolated repo), omit `--project` so Paseo registers the checkout automatically.
-5. **Safehouse sibling state checkout (interim rule):** Under `paseo-safehouse`, a workspace rooted at a linked worktree keeps sibling worktrees—including a split-root `{workflow_dir}/.spacedock-state` checkout—read-only unless a `.safehouse` `add-dirs` line or per-repository Safehouse setting grants write. When ALL three hold—(a) the worker provider starts with `safehouse-`, (b) the workflow is split-root (`state:` checkout outside the worktree), and (c) no Safehouse write grant covers `{state_checkout}`—place the worktree-stage worker in the dispatching first officer's repo-root workspace (Verb 1 Mode A) instead of creating a hidden worktree workspace; the worker still confines all code reads, writes, and commits to the assigned worktree path from the dispatch artifact. Once a `.safehouse` or per-repository grant covers `{state_checkout}`, use Verb 1 Mode B directly. If Safehouse still blocks a state-checkout write, the worker reports the exact diagnostic and stops rather than retrying silently.
+## Pre-Spawn Workspace, Worktree, and Project-ID Handling
+
+1. **Build envelope & compute epoch:** Compute `cycle = 1 + count(### Feedback Cycles entries for stage S)` and `attempt` (`1` initially, `2` on single retry). Run `${SPACEDOCK_BIN:-spacedock} dispatch build --host paseo [--stamp] --workflow-dir {workflow_dir} --entity-path {entity_path} --stage {stage} --checklist-file -` (include `--stamp` on initial entry; omit `--stamp` on retry to reuse the existing worktree; always omit `--bare-mode`). Retain `name` (`{worker_base}`), `description`, `dispatch_file_path`, and `prompt`. Set `epoch="${name}-c${cycle}-a${attempt}"`.
+2. **Resolve canonical `repo_root`:** Compute `repo_root` as canonical `git -C {workflow_dir} rev-parse --show-toplevel` (`realpath` / `pwd -P`). Every dispatched worker gets its own hidden Paseo workspace at `$repo_root` (never the dispatching first officer's workspace and never a Paseo-managed worktree). Do NOT pass a task worktree path as the Paseo workspace `--path`: the dispatch assignment names the worktree, while rooting the workspace at `$repo_root` covers both `.worktrees/...` and any sibling `{workflow_dir}/.spacedock-state` checkout under sandboxes (Safehouse or provider-native).
+3. **Spacedock owns worktrees (including granted ideation prototypes):** Never pass `--isolation worktree` or `--new-workspace worktree` to Paseo (Git exits 128 on an occupied branch or creates a mismatched branch). For worktree stages, `--stamp` creates the task worktree and writes its path into the assignment. For a non-worktree stage (`ideation`), if a worker proposes a throwaway code prototype in `## Stage Report`, the dispatching first officer grants or refuses reversible local prototypes directly (escalating only for external/irreversible side effects or major scope expansion): create `git -C "$repo_root" worktree add -b "prototype/$slug" "$repo_root/.worktrees/prototype-$slug"` (leaving `frontmatter.worktree` empty), dispatch like any other worker (own hidden `$repo_root` workspace via Verb 1, naming `.worktrees/prototype-$slug` and `prototype/$slug` in appended assignment notes, with `spacedock.worker=${name}-proto` and `spacedock.epoch=${name}-proto-c${cycle}-a1`), and before `gate prepare` archive the worker and its workspace (Verb 5) and remove `.worktrees/prototype-$slug` and `prototype/$slug`.
+4. **Project ID:** Resolve `project_id` by matching canonical `$repo_root` against `path` in `paseo project ls --json` (`[{projectId, name, kind, path}]`). When matched, pass `--project "$project_id"` to `workspace create`; when unmatched (for example a fresh isolated repo), omit `--project` so Paseo registers the checkout automatically.
 ```
 
 #### Verb 1 (`skills/first-officer/references/paseo-fo-dispatch.md:34-52`)
@@ -159,104 +163,132 @@ paseo workspace create --isolation local --path "$code_cwd" [--project "$project
 **After:**
 
 ```markdown
-### Verb 1 — Select or create workspace (and archive worktree workspaces on teardown)
+### Verb 1 — Create dedicated hidden worker workspace
 
-Select the workspace by stage mode; never pick an arbitrary first-match repo-root workspace when the dispatching first officer is itself a Paseo agent.
+Create a dedicated hidden (`--background`) workspace at canonical `$repo_root` for each dispatched worker. Do NOT match-and-reuse an existing workspace by `cwd`, and do NOT place workers in the dispatching first officer's own workspace (`$PASEO_WORKSPACE_ID`). Paseo permits multiple active `--background` workspaces at `$repo_root` with distinct `workspaceId`s.
 
-- **Mode A — Stage without a worktree (or Pre-Spawn step 5 Safehouse interim placement):**
-  - When `$PASEO_AGENT_ID` is set (the dispatching first officer is itself a Paseo agent):
-    1. Look up the dispatching first officer's own row in `paseo ls --all --global --json` where `id == "$PASEO_AGENT_ID"` and read its `workspaceId` (`paseo inspect` omits `workspaceId`; under MCP, read `snapshot.workspaceId` from `get_agent_status`).
-    2. Verify `paseo inspect "$PASEO_AGENT_ID" --json` `.Cwd` equals canonical `$code_cwd`. When equal, retain that `workspaceId` directly—never substitute another active workspace sharing `$code_cwd`.
-  - Only when `$PASEO_AGENT_ID` is unset (the dispatching first officer is not itself a Paseo agent) or its `.Cwd != $code_cwd` (cross-repo dispatch): run `paseo workspace ls --json`, match an active `WorkspaceRow` whose canonical `cwd` equals `$code_cwd`, and create one only when none matches:
-
-    ```bash
-    paseo workspace create --isolation local --path "$code_cwd" [--project "$project_id"] --title "$description" --json
-    ```
-
-- **Mode B — Worktree stage (task worktree or granted ideation prototype worktree):**
-  `paseo workspace create` is not idempotent, and plain `paseo workspace ls --json` omits hidden (`--background`) workspaces. List active workspaces including hidden ones first:
-
-  ```bash
-  paseo workspace ls --background --json
-  ```
-
-  Match an active `WorkspaceRow` whose canonical `cwd` equals `$code_cwd`. Only when none matches, create a hidden workspace:
-
-  ```bash
-  paseo workspace create --isolation local --background --path "$code_cwd" [--project "$project_id"] --title "$description" --json
-  ```
-
-- **Worktree workspace teardown (when removing a task or prototype worktree):**
-  After archiving every worker in that worktree (Verb 5):
-  1. Resolve the worktree's `workspaceId` via `paseo workspace ls --background --json` matching canonical `cwd == $code_cwd` BEFORE removing the directory (or use the retained `workspaceId` after verifying `cwd == $code_cwd` and `workspaceId` is NOT the dispatching first officer's own workspace).
-  2. Remove the Git worktree (`git worktree remove <path>`).
-  3. Archive the hidden workspace (idempotent; leaves `--isolation local` directories untouched with `removedDirectory: false`):
-
-     ```bash
-     paseo workspace archive "$workspace_id" --json
-     ```
-
-  NEVER archive the dispatching first officer's own workspace (including after a Pre-Spawn step 5 Safehouse interim run).
-
-- **JSON stdout fields:** `workspace ls [--background]` returns `WorkspaceRow[]`; `workspace create` returns `WorkspaceRow` (`workspaceId` (`wks_...`), `project`, `name`, `isolation` (`"local"|"worktree"`), `cwd` (unshortened), `background`); `workspace archive` returns `{workspaceId, status: "archived", archivedAt, removedDirectory}`.
-- **Exit codes & branching:**
-  - `0`: verify matched/returned `cwd == $code_cwd` (and `background == true` for Mode B), retain `workspaceId`.
-  - `1`: `DAEMON_NOT_RUNNING`, `WORKSPACE_CREATE_FAILED`, or `WORKSPACE_ARCHIVE_FAILED` — abort spawn on create failure; surface teardown error without archiving the dispatching first officer's workspace.
+```bash
+paseo workspace create --isolation local --background --path "$repo_root" [--project "$project_id"] --title "$description" --json
 ```
 
-#### Verb 5 cascade-archive guard (`skills/first-officer/references/paseo-fo-dispatch.md:105`)
+*(On single retry `a2` in the same cycle, reuse the `workspaceId` retained from `a1` if still active in `paseo workspace ls --background --json`, or create a fresh hidden workspace and archive the prior worker's workspace.)*
+
+- **JSON stdout fields:** `workspace create` returns `WorkspaceRow` (`workspaceId` (`wks_...`), `project`, `name`, `isolation` (`"local"`), `cwd` (unshortened), `background` (`true`)). Note: plain `paseo workspace ls --json` omits `--background` workspaces; pass `--background` whenever inspecting worker workspaces.
+- **Exit codes & branching:**
+  - `0`: verify returned `cwd == $repo_root`, `background == true`, and `workspaceId != $PASEO_WORKSPACE_ID`; retain `worker_workspace_id`.
+  - `1`: `DAEMON_NOT_RUNNING` or `WORKSPACE_CREATE_FAILED` — abort spawn before creating an agent.
+```
+
+#### Verb 2 (`skills/first-officer/references/paseo-fo-dispatch.md:53-72`)
 
 **Before:**
 
 ```markdown
+### Verb 2 — Spawn worker (`run --no-wait`)
+
+```bash
+paseo run --no-wait \
+  --workspace "$workspace_id" \
+  --provider "$provider_model" \
+  [--thinking "$thinking_id"] \
+  [--mode "$mode_id"] \
+  --title "$description" \
+  --label "role=ensign" \
+  --label "spacedock.worker=$name" \
+  --label "spacedock.epoch=$epoch" \
+  --json "$prompt"
+```
+
+- **JSON stdout fields:** `agentId` (UUID), `status` (`"created"|"running"`), `provider`, `cwd`, `title`.
+- **Exit codes & branching:**
+  - `0`: **parse stdout only** (stderr prints `Using workspace <id>` on exit `0`). Retain `agentId`, `workspaceId`, `spacedock.worker=$name`, `spacedock.epoch=$epoch`, `cwd`, and requested/returned provider, model, thinking, and mode in session memory before waiting. CLI `--no-wait` leaves `notifyOnFinish=false`.
+  - `1`: `MISSING_PROVIDER`, `INVALID_OPTIONS`, `INVALID_THINKING_OPTION`, `WORKSPACE_NOT_FOUND`, `AGENT_CREATE_FAILED` — run `## Roster Reconciliation` for the current in-turn attempt `aK` (`spacedock.epoch={worker_base}-c{cycle}-a{K}`) to distinguish a lost create receipt (`aK` present in the inspect-filtered roster -> `## Recovery Matrix`) from a confirmed `spawn-error` (`aK` absent, even if an earlier attempt such as archived `a1` is present -> Row 8 directly before ordinary roster recovery).
+```
+
+**After:**
+
+```markdown
+### Verb 2 — Spawn background worker (`run --no-wait` / MCP `create_agent`)
+
+Spawn the worker inside its dedicated hidden workspace (`$worker_workspace_id`) as a background agent by default:
+
+- **With Paseo MCP (`create_agent`):** pass `workspaceId: "$worker_workspace_id"` and `background: true` explicitly (alongside `provider`, `title`, `labels`, `settings`, and `initialPrompt`). This sets `agent.background = true` even when the dispatching first officer is visible (`background: false`).
+- **CLI-only (`paseo run --no-wait`):**
+
+```bash
+paseo run --no-wait \
+  --workspace "$worker_workspace_id" \
+  --provider "$provider_model" \
+  [--thinking "$thinking_id"] \
+  [--mode "$mode_id"] \
+  --title "$description" \
+  --label "role=ensign" \
+  --label "spacedock.worker=$name" \
+  --label "spacedock.epoch=$epoch" \
+  --json "$prompt"
+```
+
+  *(CLI gap on Paseo 0.19.1: `paseo run` has `--workspace` and `--cwd` but no `--background` flag, and inherits `agent.background` from `$PASEO_AGENT_ID` rather than from `--workspace`. Placing the worker in Verb 1's `--background` workspace still hides both workspace and agent from default `paseo workspace ls` and `paseo ls`, while `agent.background` remains `false` when called by a visible CLI-only first officer until Paseo adds `paseo run --background`.)*
+
+- **JSON stdout fields:** `agentId` (UUID), `status` (`"created"|"running"`), `provider`, `cwd`, `title`.
+- **Exit codes & branching:**
+  - `0`: **parse stdout only** (stderr prints `Using workspace <id>` on exit `0`). Retain `agentId`, `worker_workspace_id`, `spacedock.worker=$name`, `spacedock.epoch=$epoch`, `cwd`, and requested/returned provider, model, thinking, and mode in session memory before waiting. CLI `--no-wait` leaves `notifyOnFinish=false`.
+  - `1`: `MISSING_PROVIDER`, `INVALID_OPTIONS`, `INVALID_THINKING_OPTION`, `WORKSPACE_NOT_FOUND`, `AGENT_CREATE_FAILED` — run `## Roster Reconciliation` for the current in-turn attempt `aK` (`spacedock.epoch={worker_base}-c{cycle}-a{K}`) to distinguish a lost create receipt (`aK` present in the inspect-filtered roster -> `## Recovery Matrix`) from a confirmed `spawn-error` (`aK` absent, even if an earlier attempt such as archived `a1` is present -> Row 8 directly before ordinary roster recovery).
+```
+
+#### Verb 5 (`skills/first-officer/references/paseo-fo-dispatch.md:95-106`)
+
+**Before:**
+
+```markdown
+### Verb 5 — Archive worker (`archive`)
+
+```bash
+paseo archive "$agent_id" --json
+```
+
+Pass `--force` ONLY on explicit supersede of a running worker.
+
+- **JSON stdout fields:** `agentId`, `status` (`"archived"`), `archivedAt`.
+- **Exit codes & branching:** `0` = worker archived; `1` = `AGENT_RUNNING` (fail-closed without `--force`), `AGENT_ALREADY_ARCHIVED`, `AGENT_NOT_FOUND`, `ARCHIVE_FAILED`.
 - **Cascade-archive guard:** Archiving a parent agent cascade-kills and archives every child in the same workspace (`parent.workspaceId === child.workspaceId` — all non-worktree stages share the repo-root workspace) and detaches cross-workspace children by deleting `paseo.parent-agent-id`. NEVER archive `$PASEO_AGENT_ID`, and NEVER archive an FO while any child worker is running (use `paseo stop` to interrupt an FO without killing or detaching its children).
 ```
 
 **After:**
 
 ```markdown
-- **Cascade-archive guard:** Archiving a parent agent cascade-kills and archives every child in the same workspace (`parent.workspaceId === child.workspaceId` — non-worktree workers and any Pre-Spawn step 5 Safehouse interim workers share the dispatching first officer's own workspace) and detaches cross-workspace children by deleting `paseo.parent-agent-id`. Because each dispatching first officer places its non-worktree workers in its own workspace rather than an arbitrary repo-root match, archiving one dispatching first officer never kills another's workers. NEVER archive `$PASEO_AGENT_ID`, NEVER archive the dispatching first officer's workspace, and NEVER archive a dispatching first officer while any child worker is running (use `paseo stop` to interrupt it without killing or detaching its children).
+### Verb 5 — Archive worker and its dedicated workspace (`archive`, `workspace archive`)
+
+```bash
+paseo archive "$agent_id" --json
+paseo workspace archive "$worker_workspace_id" --json
 ```
 
-#### New section: `## Ideation Prototype Grant and Teardown` (insert after Verb 5, before `## Roster Reconciliation`)
+Pass `--force` on `paseo archive` ONLY on explicit supersede of a running worker. Resolve `$worker_workspace_id` from the spawn receipt or from `paseo ls --all --global --label "spacedock.worker=$name" --json` (`.workspaceId`; `paseo inspect` omits `workspaceId`). Archive the worker's dedicated workspace only when `$worker_workspace_id` is non-empty AND `$worker_workspace_id != "$PASEO_WORKSPACE_ID"` (skip workspace archival on Row 5 retry if reusing `$worker_workspace_id` for `a2`, and archive it when `a2` completes or exhausts). `paseo workspace archive` on an `--isolation local` workspace is idempotent and leaves `$repo_root` untouched (`removedDirectory: false`).
 
-**Before:** *(absent)*
-
-**After:**
-
-```markdown
-## Ideation Prototype Grant and Teardown
-
-An ideation worker runs without a worktree (Verb 1 Mode A) and MUST NOT edit repo-root code or create an unrequested worktree. When ideation needs a throwaway code prototype to verify an unverified mechanism:
-
-1. **Proposal:** The ideation worker records the prototype's purpose, bounded scope, and throwaway status in `## Stage Report: ideation` (with zero code edits and no new worktree), commits path-scoped in the state checkout, and ends its turn.
-2. **Grant decision (dispatching first officer's call):** The dispatching first officer grants or refuses directly for reversible local prototypes. Escalate to the captain before granting ONLY when the prototype incurs external/irreversible side effects or significant cost/scope expansion.
-3. **Grant setup (direct `git worktree`, no `--stamp`):**
-   - Archive the proposing ideation worker (Verb 5).
-   - Create a throwaway worktree and branch from `HEAD` without touching entity frontmatter (`worktree:` stays empty):
-     ```bash
-     git -C "$repo_root" worktree add -b "prototype/$slug" "$repo_root/.worktrees/prototype-$slug"
-     ```
-   - Adopt `$repo_root/.worktrees/prototype-$slug` as a hidden workspace via Verb 1 Mode B (or Pre-Spawn step 5 when ungranted `safehouse-*` split-root applies).
-   - Build the assignment with `${SPACEDOCK_BIN:-spacedock} dispatch build --host paseo` (omit `--stamp`), append scope notes naming `.worktrees/prototype-$slug` and `prototype/$slug`, restricting code edits strictly to that worktree, and requiring findings in the entity body (`## Risk evidence` / `## Proposed approach`) plus a path-scoped stage report commit.
-   - Spawn via Verb 2 with `--label "spacedock.worker=${name}-proto"` and `--label "spacedock.epoch=${name}-proto-c${cycle}-a1"`.
-4. **Mandatory pre-gate teardown (before `gate prepare`):**
-   - Wait for completion (Verb 3), verify findings are committed in the entity body and repo root `git status --porcelain` is clean, and archive the prototype worker (Verb 5).
-   - Look up the hidden prototype workspace via `paseo workspace ls --background --json` matching canonical `.worktrees/prototype-$slug`.
-   - Remove the throwaway worktree and branch (`git -C "$repo_root" worktree remove "$repo_root/.worktrees/prototype-$slug"`, using `--force` only after confirming no unrecorded findings remain in uncommitted prototype scratch, then `git -C "$repo_root" branch -D "prototype/$slug"`).
-   - Archive the hidden prototype workspace (`paseo workspace archive "$proto_ws_id" --json`, if one was created).
-   - Confirm before `gate prepare`: `.worktrees/prototype-$slug` is absent, `refs/heads/prototype/$slug` is absent, no active workspace for that path exists in `paseo workspace ls --background --json`, and `frontmatter.worktree` is empty.
+- **JSON stdout fields:** `archive` returns `{agentId, status: "archived", archivedAt}`; `workspace archive` returns `{workspaceId, status: "archived", archivedAt, removedDirectory: false}`.
+- **Exit codes & branching:** `0` = archived (including idempotent repeat of `workspace archive`); `1` = `AGENT_RUNNING` (fail-closed without `--force`), `AGENT_ALREADY_ARCHIVED`, `AGENT_NOT_FOUND`, `ARCHIVE_FAILED`, `WORKSPACE_ARCHIVE_FAILED`.
+- **Self-workspace & cascade-archive guard:** Because each worker runs in its own dedicated hidden workspace rather than the dispatching first officer's workspace, archiving a worker's workspace never affects the dispatching first officer or any other worker, and archiving a parent agent detaches cross-workspace children instead of cascade-killing them (same-workspace children would still be cascade-killed). NEVER archive `$PASEO_AGENT_ID`, NEVER archive `$PASEO_WORKSPACE_ID`, and NEVER archive a dispatching first officer while any child worker is running (use `paseo stop` to interrupt it without detaching or disrupting its children).
 ```
 
-#### Roster Reconciliation step 1–2 and Runtime implementation bullets (`skills/first-officer/references/paseo-fo-dispatch.md:114-118,151,156`)
+#### Roster Reconciliation, Recovery Matrix Rows 4–6, and Runtime implementation (`skills/first-officer/references/paseo-fo-dispatch.md:111-118,141-143,151,156`)
 
 **Before:**
 
 ```markdown
+1. **Derive `(worker_base, cycle, expected_cwd, baseline_rev)` from entity + `.spacedock-state` Git log:**
+   - Read entity frontmatter (`status`, `started`, `worktree`) and `### Feedback Cycles` (read-only).
+   - Run read-only `${SPACEDOCK_BIN:-spacedock} dispatch name --workflow-dir {workflow_dir} --entity-path {entity_path} --stage {S}` to get invariant `worker_base`.
    - Compute `cycle = 1 + count(### Feedback Cycles entries for S)` and canonical physical `expected_cwd` (`realpath` / `pwd -P` of `worktree` if non-empty, else canonical repo root).
+   - Derive `baseline_rev` from `.spacedock-state` Git log on `{entity_rel}`: the latest `dispatch: {slug} entering {S}` (or backward-route / stage-entry) commit SHA for `(S, cycle)`.
+2. **Query and inspect-filter Paseo daemon rows:**
+   - Run `paseo ls --global --all --label "spacedock.worker={worker_base}" --json` and keep rows whose `labels["spacedock.epoch"]` matches `{worker_base}-c{cycle}-a*` (retaining each row's exact `spacedock.epoch`, including archived earlier attempts such as `a1`).
+   - Call `paseo inspect <id> --json` on each matched row (NEVER filter on `ls[].cwd`, `ls[].created`, or `ls[].status` for archival) and keep ONLY rows where `inspect.Cwd == expected_cwd` AND (`frontmatter.started` is empty OR ISO-8601 `inspect.CreatedAt >= frontmatter.started`).
 ```
 ```markdown
-   - Call `paseo inspect <id> --json` on each matched row (NEVER filter on `ls[].cwd`, `ls[].created`, or `ls[].status` for archival) and keep ONLY rows where `inspect.Cwd == expected_cwd` AND (`frontmatter.started` is empty OR ISO-8601 `inspect.CreatedAt >= frontmatter.started`).
+| 4 | 0 running + `HasValidNewReport == true` | `VerifyAndArchive`: idempotent `paseo archive <id> --json` for any unarchived matched worker (treat `AGENT_ALREADY_ARCHIVED` and `AGENT_NOT_FOUND` as success) -> advance / `gate prepare` / `merge guard`. |
+| 5 | 0 running + `HasValidNewReport == false` + `a1` only (no `a2` row; ordinary roster recovery — not a failed in-turn `a2` create) | `ArchiveAndRetry`: idempotent `paseo archive <id> --json` for unarchived `a1` -> reuse workspace (Verb 1) & spawn ONE replacement `a2` (`spacedock.worker={worker_base}`, `spacedock.epoch={worker_base}-c{cycle}-a2`, omit `--stamp`, append WIP check note); if that `a2` create exits `1` without creating `a2`, step 3 routes to Row 8 (`aK=a2`), never back to Row 5. |
+| 6 | 0 running + `HasValidNewReport == false` + `a2` row exists | `RetryExhausted`: idempotent `paseo archive <id> --json` for unarchived `a2` -> stop this entity & surface to captain (unrelated entities unaffected). |
 ```
 ```markdown
 - `«worker.spawn»` -> Pre-Spawn (`dispatch build --host paseo [--stamp]`, compute `epoch="${name}-c${cycle}-a${attempt}"`, resolve canonical `code_cwd`) -> Verb 1 find-or-create -> Verb 2 (`run --no-wait`, stdout-only JSON parse, `spacedock.worker=$name`, `spacedock.epoch=$epoch`). Forward the emitted pointer verbatim (optional ordinary FO scope notes appended after a newline), obeying the opening state-invariant above.
@@ -268,19 +300,28 @@ An ideation worker runs without a worktree (Verb 1 Mode A) and MUST NOT edit rep
 **After:**
 
 ```markdown
-   - Compute `cycle = 1 + count(### Feedback Cycles entries for S)` and canonical physical `expected_cwd` (`realpath` / `pwd -P` of `worktree` if non-empty, else canonical repo root). If a granted ideation prototype `.worktrees/prototype-{slug}` exists, reconcile its prototype worker separately with `spacedock.worker={worker_base}-proto` and `expected_cwd` set to canonical `.worktrees/prototype-{slug}`.
+1. **Derive `(worker_base, cycle, baseline_rev)` from entity + `.spacedock-state` Git log:**
+   - Read entity frontmatter (`status`, `started`, `worktree`) and `### Feedback Cycles` (read-only).
+   - Run read-only `${SPACEDOCK_BIN:-spacedock} dispatch name --workflow-dir {workflow_dir} --entity-path {entity_path} --stage {S}` to get invariant `worker_base` (for an active granted ideation prototype `.worktrees/prototype-{slug}`, reconcile `{worker_base}-proto`).
+   - Compute `cycle = 1 + count(### Feedback Cycles entries for S)`.
+   - Derive `baseline_rev` from `.spacedock-state` Git log on `{entity_rel}`: the latest `dispatch: {slug} entering {S}` (or backward-route / stage-entry) commit SHA for `(S, cycle)`.
+2. **Query and inspect-filter Paseo daemon rows (by labels, not `Cwd`):**
+   - Run `paseo ls --global --all --label "spacedock.worker={worker_base}" --json` and keep rows whose `labels["spacedock.epoch"]` matches `{worker_base}-c{cycle}-a*` (retaining each row's exact `spacedock.epoch` and `workspaceId`, including archived earlier attempts such as `a1`).
+   - Call `paseo inspect <id> --json` on each matched row (NEVER filter on `ls[].cwd`, `ls[].created`, or `ls[].status` for archival, and do NOT filter on `inspect.Cwd` — worker identity comes from `spacedock.worker` and `spacedock.epoch`) and keep ONLY rows where `frontmatter.started` is empty OR ISO-8601 `inspect.CreatedAt >= frontmatter.started`.
 ```
 ```markdown
-   - Call `paseo inspect <id> --json` on each matched row (NEVER filter on `ls[].cwd`, `ls[].created`, or `ls[].status` for archival) and keep ONLY rows where (`inspect.Cwd == expected_cwd` OR, under Pre-Spawn step 5's Safehouse interim rule in a split-root workflow, `inspect.Provider` starts with `safehouse-` and `inspect.Cwd == canonical_repo_root`) AND (`frontmatter.started` is empty OR ISO-8601 `inspect.CreatedAt >= frontmatter.started`).
+| 4 | 0 running + `HasValidNewReport == true` | `VerifyAndArchive`: Verb 5 idempotent `paseo archive <id> --json` and `paseo workspace archive <worker_workspace_id> --json` for matched worker(s) (treat `AGENT_ALREADY_ARCHIVED` and `AGENT_NOT_FOUND` as success) -> advance / `gate prepare` / `merge guard`. |
+| 5 | 0 running + `HasValidNewReport == false` + `a1` only (no `a2` row; ordinary roster recovery — not a failed in-turn `a2` create) | `ArchiveAndRetry`: idempotent `paseo archive <id> --json` for unarchived `a1` -> reuse `a1`'s dedicated hidden workspace (or create via Verb 1) & spawn ONE replacement `a2` (`spacedock.worker={worker_base}`, `spacedock.epoch={worker_base}-c{cycle}-a2`, omit `--stamp`, append WIP check note); if that `a2` create exits `1` without creating `a2`, step 3 routes to Row 8 (`aK=a2`), never back to Row 5. |
+| 6 | 0 running + `HasValidNewReport == false` + `a2` row exists | `RetryExhausted`: Verb 5 idempotent `paseo archive <id> --json` and `paseo workspace archive <worker_workspace_id> --json` -> stop this entity & surface to captain (unrelated entities unaffected). |
 ```
 ```markdown
-- `«worker.spawn»` -> Pre-Spawn (`dispatch build --host paseo [--stamp]`, compute `epoch="${name}-c${cycle}-a${attempt}"`, resolve canonical `code_cwd` and workspace mode) -> Verb 1 (Mode A dispatching first officer's own workspace, or Mode B `--background` worktree workspace) -> Verb 2 (`run --no-wait`, stdout-only JSON parse, `spacedock.worker=$name`, `spacedock.epoch=$epoch`). Forward the emitted pointer verbatim (optional ordinary scope notes appended after a newline), obeying the opening state-invariant above.
+- `«worker.spawn»` -> Pre-Spawn (`dispatch build --host paseo [--stamp]`, compute `epoch="${name}-c${cycle}-a${attempt}"`, resolve canonical `repo_root`) -> Verb 1 (dedicated `--background` repo-root workspace) -> Verb 2 (background worker via MCP `create_agent(background: true)` or CLI `run --no-wait`, stdout-only JSON parse, `spacedock.worker=$name`, `spacedock.epoch=$epoch`). Forward the emitted pointer verbatim (optional ordinary scope notes appended after a newline), obeying the opening state-invariant above.
 ```
 ```markdown
-- `«worker.shutdown»` -> Verb 5 idempotent `paseo archive "$agent_id" --json` (treat `AGENT_ALREADY_ARCHIVED`/`AGENT_NOT_FOUND` as success; `--force` on supersede only), obeying the cascade-archive guard (`agentId != $PASEO_AGENT_ID`, never archive a dispatching first officer's workspace or archive it with running children); on worktree removal (terminal or prototype teardown), also run Verb 1's idempotent `paseo workspace archive` on the worktree's hidden workspace.
+- `«worker.shutdown»` -> Verb 5 idempotent `paseo archive "$agent_id" --json` plus `paseo workspace archive "$worker_workspace_id" --json` (treat `AGENT_ALREADY_ARCHIVED`/`AGENT_NOT_FOUND` as success; `--force` on supersede only), obeying the self-workspace and cascade-archive guard (`agentId != $PASEO_AGENT_ID`, `worker_workspace_id != $PASEO_WORKSPACE_ID`, never archive a dispatching first officer with running children).
 ```
 
-### 5. Before/after wording for `skills/ensign/references/paseo-ensign-runtime.md`
+### 3. Before/after wording for `skills/ensign/references/paseo-ensign-runtime.md`
 
 **Before (`skills/ensign/references/paseo-ensign-runtime.md:9-10`):**
 
@@ -297,11 +338,11 @@ An ideation worker runs without a worktree (Verb 1 Mode A) and MUST NOT edit rep
 - `Completion signal` -> After all commits and stage-report writes succeed, end your final turn with one single-line message: `Done: {entity title} completed {stage}. Report written to {entity_file_path}.` Do not call host-specific mailbox tools; Git commits and the stage report are the completion gate.
 ```
 
-### 6. Concrete doc diff for `docs/runtime-live-ci.md`
+### 4. Concrete doc diff for `docs/runtime-live-ci.md`
 
-*(ASD-STE100 compliant; no hardcoded `codex.exec` model literal.)*
+*(ASD-STE100 compliant; active voice, <= 25 words per sentence, no hardcoded `codex.exec` model literal.)*
 
-**Before (`docs/runtime-live-ci.md:103-115`):**
+**Before (`docs/runtime-live-ci.md:103-116`):**
 
 ```markdown
 ### Paseo live smoke
@@ -313,10 +354,6 @@ go test -tags live -count=1 -timeout 15m -run '^TestLivePaseo(Dispatch|Adoption)
 ```
 
 `TestLivePaseoAdoptionSmoke` stops the first officer mid-stage with `paseo stop`. Then it verifies that a fresh first officer adopts the live worker, advances state, and archives the worker.
-
-Override the binary, provider, first-officer provider, or thinking level with `SPACEDOCK_PASEO_BIN`, `SPACEDOCK_PASEO_LIVE_PROVIDER`, `SPACEDOCK_PASEO_LIVE_FO_PROVIDER`, and `SPACEDOCK_PASEO_LIVE_THINKING`.
-
-In CI, `.github/workflows/paseo-live-e2e.yml` runs `TestLivePaseoDispatchSmoke` under `CI-E2E-CODEX` with `CODEX_AUTH_JSON` or `OPENAI_API_KEY`. This job is optional (`continue-on-error: true`) and does not block merges.
 ```
 
 **After:**
@@ -327,83 +364,79 @@ In CI, `.github/workflows/paseo-live-e2e.yml` runs `TestLivePaseoDispatchSmoke` 
 Run the isolated-daemon Paseo smoke tests locally with the `codex.exec` model from `internal/release/live_models.txt`:
 
 ```bash
-go test -tags live -count=1 -timeout 15m -run '^TestLivePaseo(Dispatch|Adoption|IdeationPrototype)Smoke$' ./internal/ensigncycle -v
+go test -tags live -count=1 -timeout 15m -run '^TestLivePaseo(Dispatch|Adoption)Smoke$' ./internal/ensigncycle -v
 ```
 
-`TestLivePaseoDispatchSmoke` verifies non-worktree workspace placement against a decoy workspace, hidden worktree workspace creation, and workspace archival after worktree removal.
+`TestLivePaseoDispatchSmoke` verifies that the first officer places the worker in its own hidden repo-root workspace and keeps code commits in the assigned worktree. Then it verifies that teardown archives the worker and its workspace.
 
 `TestLivePaseoAdoptionSmoke` stops the first officer mid-stage with `paseo stop`. Then it verifies that a fresh first officer adopts the live worker, advances state, and archives the worker.
-
-`TestLivePaseoIdeationPrototypeSmoke` verifies that an ideation worker proposes a prototype without code edits and runs prototype edits only in the granted worktree. Then it verifies that teardown removes the prototype worktree, branch, and hidden workspace before the ideation gate.
-
-Override the binary, provider, first-officer provider, or thinking level with `SPACEDOCK_PASEO_BIN`, `SPACEDOCK_PASEO_LIVE_PROVIDER`, `SPACEDOCK_PASEO_LIVE_FO_PROVIDER`, and `SPACEDOCK_PASEO_LIVE_THINKING`.
-
-In CI, `.github/workflows/paseo-live-e2e.yml` runs `TestLivePaseoDispatchSmoke` under `CI-E2E-CODEX` with `CODEX_AUTH_JSON` or `OPENAI_API_KEY`. This job is optional (`continue-on-error: true`) and does not block merges.
 ```
 
-### 7. Mechanism-to-value trace
+### 5. Mechanism-to-value trace
 
 | Mechanism | Value AC served | Simplest alternative considered | Why alternative is insufficient |
 |---|---|---|---|
-| Self-lookup via `paseo ls --all --global --json` (`id == "$PASEO_AGENT_ID"` → `workspaceId`) + `paseo inspect` `.Cwd` check | AC-1 | Omit `--workspace` on `paseo run` (or read `paseo inspect`) | Spike proved `paseo inspect` omits `workspaceId`; omitting `--workspace` silently creates a new workspace when `PASEO_AGENT_ID` is unset and skips `Cwd == $code_cwd` verification on cross-repo dispatch. |
-| `paseo workspace ls --background --json` + `workspace create --isolation local --background` + `workspace archive` on worktree removal | AC-2 | Plain `paseo workspace ls --json` | Spike proved plain `workspace ls` omits `--background` workspaces, which would mint duplicate hidden workspaces on retry/re-entry. |
-| Condition-gated Safehouse interim rule (route ungranted `safehouse-*` split-root worktree workers to Mode A + allow `canonical_repo_root` in reconciliation) | Protects split-root worktree stages on `paseo-safehouse` without breaking AC-2 | Auto-write `.safehouse` into every task worktree | Untracked `.safehouse` files fail `HasValidNewReport` cleanliness checks and duplicate Paseo's planned per-repository Safehouse setting. |
-| Direct `git worktree add -b prototype/$slug .worktrees/prototype-$slug` + label `${name}-proto` + FO grant authority | AC-3 | Add `--prototype` flag to `spacedock dispatch build --stamp` (or require captain approval) | `--stamp` mutates frontmatter `worktree:` and commits to `.spacedock-state`, adding Go CLI grammar for a throwaway checkout that must never collide with `refs/heads/{slug}`; captain approval stalls a reversible local spike inside an already captain-gated stage. |
-| Separate `TestLivePaseoIdeationPrototypeSmoke` alongside extended `TestLivePaseoDispatchSmoke` | AC-1, AC-2, AC-3 | Fold AC-3 into `TestLivePaseoDispatchSmoke` | Adding a 2-pass proposal/grant/teardown loop to `TestLivePaseoDispatchSmoke` risks CI's 15m timeout and conflates baseline dispatch failures with prototype-grant failures. |
+| Dedicated `paseo workspace create --isolation local --background --path "$repo_root"` per worker (no find-or-create by `cwd`) | AC-1 | Reuse first active workspace matching `cwd`, or share `$PASEO_WORKSPACE_ID` | First-match drops workers into unrelated sessions sharing `$repo_root`; sharing `$PASEO_WORKSPACE_ID` contradicts the captain's direction ("in their own paseo workspace") and couples worker lifecycle to the FO's workspace. |
+| Root all worker workspaces at `$repo_root` (both sandboxed and unsandboxed) while the assignment names the worktree | AC-1 | Root unsandboxed workers at `.worktrees/...` and sandboxed workers at `$repo_root` | Plugin-wrapped Safehouse 0.5.2 hides sandboxing behind `metadata["paseo-safehouse.route"]="wrap"` (no `safehouse-` provider prefix), and even native `codex/*` sandboxes restrict sibling `.spacedock-state` writes from a linked-worktree root. |
+| Verb 5 archives `$worker_workspace_id` alongside `$agent_id`, guarded by `worker_workspace_id != $PASEO_WORKSPACE_ID` | AC-2 | Archive agent only, leaving hidden workspaces active | Every dispatched worker creates a fresh workspace; skipping `workspace archive` leaks unbounded background workspaces across dispatches. |
+| Label-only Roster Reconciliation (`spacedock.worker` + `spacedock.epoch` + `CreatedAt >= started`, dropping `inspect.Cwd == expected_cwd`) | AC-3 | Keep `inspect.Cwd == expected_cwd` with `expected_cwd = worktree` | Worker `inspect.Cwd` is `$repo_root` while `frontmatter.worktree` points to `.worktrees/...`; filtering by `Cwd` rejects the live worker and triggers duplicate spawns. |
+| Compact prototype grant lines in Pre-Spawn step 3 + one bullet in `paseo-ensign-runtime.md` (no separate prototype live test) | AC-1, AC-2, AC-3 | Dedicated 25-line section + 165-line `paseo_prototype_live_test.go` | A granted prototype is just a worktree named in the assignment, placed, reconciled, and archived by the exact same workspace rule already proved in AC-1 to AC-3. |
 
 ## Risk evidence
 
-- **Backlog evidence:** On 2026-12-04, 8 active workspaces in project `prj_d8edf163a62d3477` shared the `spacedock-v1` repo root as `cwd`; `paseo-fo-dispatch.md` on `main` (`519b4d93a`) matched the first active `WorkspaceRow` by `cwd`.
-- **Ideation spike (2026-12-04, Paseo `0.19.1` on `127.0.0.1:6767`, throwaway repo `/private/tmp/spike-paseo-worker-workspace-placement`, 2 workspaces + 2 agents labelled `spacedock.spike=ws-placement`, all archived and `/tmp` removed afterwards):**
-  1. **`paseo inspect` omits `workspaceId`:** `paseo inspect f8534b0a-26e8-4826-8a8f-8c3bee3ad77f --json` returned `Id`, `Name`, `Provider`, `Model`, `Thinking`, `Status`, `Archived`, `ArchivedAt`, `Mode`, `Cwd`, `CreatedAt`, `UpdatedAt`, `LastUsage`, `Capabilities`, `AvailableModes`, `PendingPermissions`, `Worktree`, `ParentAgentId` — **no `WorkspaceId`/`workspaceId` field**. Rule 1 therefore cannot rely on `paseo inspect` for `workspaceId`.
-  2. **Observed `workspaceId` sources:** `paseo ls --all --global --label spacedock.spike=ws-placement --json` returned `"workspaceId": "wks_851c6744d7e0c62d"` on every agent row (matched by `id == "$PASEO_AGENT_ID"`), and MCP `get_agent_status("f8534b0a-...")` returned `snapshot.workspaceId: "wks_851c6744d7e0c62d"`. `paseo inspect` supplies unshortened `.Cwd` for the same-repo check.
-  3. **`paseo-access=workspace` session (`safehouse-codex` agent `b627ecce-11dc-4339-9ba5-6a6594f58739`):** Inside default `paseo-access=workspace`, `env | grep -iE '^PASEO_'` showed only `PASEO_HOME=/Users/clkao/.paseo` (`PASEO_AGENT_ID` unset), and both `paseo inspect` and `paseo ls` exited `126` (`/bin/sh: /Users/clkao/.local/bin/paseo: Operation not permitted`). This confirms `paseo-access=workspace` sessions cannot invoke Paseo CLI at all (`skills/first-officer/SKILL.md:37` already falls through when `paseo status --json` is unreachable; Paseo-dispatching FOs require daemon access).
-  4. **Hidden workspace listing and archival (`wks_c25ab85d84789760` adopting `.worktrees/wt1`):** `paseo workspace create --isolation local --background --path "$WT" --json` returned `isolation: "worktree"`, `background: true`. Plain `paseo workspace ls --json` returned `[]` (omitting both background workspaces), whereas `paseo workspace ls --background --json` returned both. `paseo workspace archive "$WS2_ID" --json` returned `status: "archived"`, `removedDirectory: false`, left `.worktrees/wt1` intact and registered in `git worktree list`, and exited `0` idempotently on a second call.
+- **Backlog evidence:** On 2026-12-04, 8 active workspaces in project `prj_d8edf163a62d3477` shared the `spacedock-v1` repository root as `cwd`; `paseo-fo-dispatch.md` matched the first active `WorkspaceRow` by `cwd`.
+- **Cycle-2 Safehouse 0.5.2 live spike (2026-12-04, Paseo `0.19.1` on `127.0.0.1:6767`, `spacedock-v1` repo root `/Users/clkao/git/spacedock-research/spacedock-v1`, project `prj_d8edf163a62d3477`, all spike resources labelled `spacedock.spike=ws-placement-c2` and archived afterwards):**
+  1. **This worker's own environment (placed by the proposed rule):** Agent `2b697815-1d30-4843-86c7-c1a0c9ba0ed8` (`antigravity/gemini-4-neon`, wrapped by Safehouse 0.5.2 with `metadata["paseo-safehouse.route"] = "wrap"`, `background: true`, in dedicated background workspace `wks_4b9624ba7ceac57d` at `$repo_root` with `isolation: "local"`, `background: true`, spawned via MCP by visible FO `ba80b875-f34b-4c1b-a7a0-5742f85b4a97` whose `background: false`, `workspaceId: "wks_3f61beef88e7fdad"`). Environment exposes `PASEO_AGENT_ID`, `PASEO_WORKSPACE_ID=wks_4b9624ba7ceac57d`, `PASEO_AGENT_CWD=/Users/clkao/git/spacedock-research/spacedock-v1`, `PASEO_HOME=/Users/clkao/.paseo`, and `/Users/clkao/.local/bin/paseo` (`0.19.1`) executes cleanly.
+  2. **Duplicate background workspaces at `$repo_root` are allowed:** Calling `paseo workspace create --isolation local --background --path "$repo_root" --project prj_d8edf163a62d3477 --json` twice succeeded both times, returning distinct IDs `wks_e8e999481aedc38d` (`ws-1`) and `wks_189420d40154612a` (`ws-2`), both `isolation: "local"`, `background: true`, `cwd: "$repo_root"`. Plain `paseo workspace ls --json` returned `[]` for them; `paseo workspace ls --background --json` returned both alongside `wks_4b9624ba7ceac57d`.
+  3. **Fresh Safehouse 0.5.2 agent (`safehouse-codex/gpt-6-luna`):** Agent `97f7ae34-a908-45ec-a549-e5e317c53145` spawned in `wks_e8e999481aedc38d` via `paseo run --no-wait --workspace` saw `PASEO_AGENT_CWD`, `PASEO_AGENT_ID=97f7ae34-...`, `PASEO_HOME=/Users/clkao/.paseo`, `PASEO_WORKSPACE_ID=wks_e8e999481aedc38d`; ran `paseo --version` (`0.19.1`) and `paseo status --json` (exit `0`, connected to `127.0.0.1:6767`); inherited `background: true` from its background caller (`paseo.parent-agent-id` stamped).
+  4. **CLI `--background` gap verified:** Agent `675f06b2-9dd0-44af-9024-367430adfe26` (`safehouse-codex/gpt-6-luna`) spawned in `wks_189420d40154612a` (`workspace.background: true`) with `env -u PASEO_AGENT_ID -u PASEO_WORKSPACE_ID paseo run --no-wait --workspace` (simulating a visible CLI-only caller) received `agent.background: false`, proving `paseo run` inherits visibility from the caller rather than from `--workspace` and has no `--background` flag in Paseo 0.19.1 (nor does `paseo agent update`). Plain `paseo ls --global --label spacedock.spike=ws-placement-c2 --json` still returned `[]` because the agent sits in a `--background` workspace; `--background` and `--all` returned both spike agents.
+  5. **`paseo inspect` omits `workspaceId`:** Confirmed on both `2b697815` and `97f7ae34`. Self-workspace protection uses `$PASEO_WORKSPACE_ID` directly; worker workspace lookup on resume reads `.workspaceId` from `paseo ls --all --global --json`.
+  6. **Cleanup and idempotency verified:** Archived both spike agents (`paseo archive`) and both spike workspaces (`paseo workspace archive` returned `status: "archived"`, `removedDirectory: false`, exited `0` idempotently on a second call). Confirmed zero active `spacedock.spike=ws-placement-c2` agents or workspaces remained and verified `wks_4b9624ba7ceac57d` and `$repo_root` stayed intact.
 
 ## Out of scope
 
-Roles above the first officer (manager, sprint driver) as Spacedock concepts; workspace naming and sidebar layout beyond `--background`; non-Paseo hosts; Go production code or CLI flag changes (`dispatch build`, `status`, `gate`, `merge guard`); auto-writing `.safehouse` files into worktrees.
+Roles above the first officer (manager, sprint driver) as Spacedock concepts; workspace naming and sidebar layout beyond `--background`; adding `--background` to upstream Paseo CLI; non-Paseo hosts; Go production code or `spacedock` CLI flag changes (`dispatch build`, `status`, `gate`, `merge guard`); a separate live ideation-prototype test file.
 
 ## Expected surface and tolerance
 
-Estimate net LOC change: +291, across 5 files.
+Estimate net LOC change: +62, across 5 files.
 
-- **Insertions / deletions breakdown:** +341 insertions, -50 deletions (+291 net LOC) across 5 files:
-  - `skills/first-officer/references/paseo-fo-dispatch.md`: +74 / -22 (+52 net)
+- **Insertions / deletions breakdown:** +129 insertions, -67 deletions (+62 net LOC) across 5 existing files (zero new files):
+  - `skills/first-officer/references/paseo-fo-dispatch.md`: +65 / -50 (+15 net)
   - `skills/ensign/references/paseo-ensign-runtime.md`: +1 / -0 (+1 net)
-  - `internal/ensigncycle/paseo_live_smoke_test.go`: +95 / -25 (+70 net)
-  - `internal/ensigncycle/paseo_prototype_live_test.go` (new): +165 / -0 (+165 net)
-  - `docs/runtime-live-ci.md`: +6 / -3 (+3 net)
-- **Tolerance:** +200 to +380 net LOC, 4–6 files. Zero Go production code files; zero changes to `skills/first-officer/references/first-officer-shared-core.md` (23,500B cap) or `skills/fo-gate-lifecycle/SKILL.md` (7,700B cap).
+  - `internal/ensigncycle/paseo_live_smoke_test.go`: +45 / -15 (+30 net)
+  - `internal/ensigncycle/paseo_adoption_live_test.go`: +16 / -2 (+14 net)
+  - `docs/runtime-live-ci.md`: +2 / -0 (+2 net)
+- **Tolerance:** +20 to +110 net LOC, 4–5 files. Zero Go production code files; zero new test files; zero changes to `skills/first-officer/references/first-officer-shared-core.md` (23,500B cap) or `skills/fo-gate-lifecycle/SKILL.md` (7,700B cap).
 - **Declared observable semantic changes:**
-  - **Runtime behavior:** Paseo non-worktree dispatch selects the dispatching first officer's own workspace (`paseo ls --all --global --json` + `inspect.Cwd` check) instead of first-match directory lookup; Paseo worktree dispatch creates hidden workspaces (`--background`), lists them via `workspace ls --background`, and archives them (`workspace archive`) on worktree removal (with the condition-gated `safehouse-*` split-root interim rule); Paseo ideation workers propose prototypes without editing repo-root code or creating unrequested worktrees.
-  - **Authority:** The dispatching first officer may grant or refuse reversible local ideation prototypes directly (escalating to the captain only on external/irreversible side effects or cost/scope expansion) and is forbidden from archiving its own workspace.
+  - **Runtime behavior:** Every dispatched Paseo worker runs in its own dedicated hidden (`--background`) workspace rooted at canonical `$repo_root` (not the dispatching first officer's workspace, not a first-match existing workspace, and not a worktree-rooted workspace), as a background agent by default (via MCP `create_agent(..., background: true)`; CLI-only visible FOs hide via the `--background` workspace due to the Paseo 0.19.1 `paseo run` gap). The dispatch assignment names any assigned worktree. Roster Reconciliation matches by `spacedock.worker` / `spacedock.epoch` labels and timestamp without filtering on `inspect.Cwd`. Verb 5 archives the worker's dedicated workspace alongside the worker agent while protecting `$PASEO_WORKSPACE_ID`.
+  - **Authority:** The dispatching first officer may grant or refuse reversible local ideation prototypes directly (escalating only on external/irreversible side effects or major scope expansion) and is forbidden from archiving `$PASEO_AGENT_ID` or `$PASEO_WORKSPACE_ID`.
   - **Unchanged:** `spacedock` CLI grammar, entity frontmatter schema (`worktree:` stays empty during ideation/prototypes), and non-Paseo host adapters.
 
 ## Acceptance criteria
 
 Each AC names a property of the finished entity, not a stage action, and how it is verified.
 
-**AC-1 (VALUE) - A worker in a stage without a worktree lands in the dispatching first officer's own workspace, even when another active workspace for the repo root precedes it.**
-Verified by: targeted local live run `go test -tags live -count=1 -timeout 15m -run '^TestLivePaseoDispatchSmoke$' ./internal/ensigncycle -v` (also run in `.github/workflows/paseo-live-e2e.yml`) where a decoy active workspace with `cwd == fx.RepoRoot` is created BEFORE `foWs`: after the non-worktree `ideation` stage runs, `paseo ls --all --global --label spacedock.worker=paseo-smoke-ideation --json` reports `len == 1`, `workspaceId == foWs.WorkspaceID`, `workspaceId != decoyWs.WorkspaceID`, and `inspect` reports `ParentAgentId == foRun.AgentID`, `Cwd == fx.RepoRoot`, and `Archived == true`. Falsifying edit: revert Verb 1 Mode A to first-match `paseo workspace ls --json` by `cwd` — the FO picks `decoyWs.WorkspaceID` and fails `workspaceId == foWs.WorkspaceID`.
+**AC-1 (VALUE) - A dispatched Paseo worker runs in its own dedicated hidden (`background: true`) workspace rooted at the canonical repository root—distinct from the dispatching first officer's workspace and from any pre-existing repo-root workspace—while writing and committing code only in the worktree named by its assignment.**
+Verified by: targeted live run `go test -tags live -count=1 -timeout 15m -run '^TestLivePaseoDispatchSmoke$' ./internal/ensigncycle -v` (also run in `.github/workflows/paseo-live-e2e.yml`), where a decoy active workspace `decoyWs` at `fx.RepoRoot` is created BEFORE `foWs` and Turn 1 dispatches the worktree stage (`implementation`) and stops before archival: (a) `paseo ls --all --global --label spacedock.worker=paseo-smoke-implementation --json` reports `len == 1` with `workspaceId == workerWsID`, `workerWsID != foWs.WorkspaceID`, `workerWsID != decoyWs.WorkspaceID`; (b) `paseo workspace ls --background --json` contains `workerWsID` with `background: true`, `isolation: "local"`, and `cwd == fx.RepoRoot`, while plain `paseo workspace ls --json` omits `workerWsID`; (c) `paseo inspect` on the worker reports `ParentAgentId == foRun.AgentID` and `Cwd == fx.RepoRoot` (not `codeWorktree`); (d) `receipt.txt` with `PASEO-LIVE-SMOKE-OK` is committed cleanly on the task branch inside `codeWorktree`, `fx.RepoRoot` stays clean on `main` without `receipt.txt`, and `.spacedock-state` has a path-scoped commit with `## Stage Report: implementation`. Falsifying edits: (1a) revert Verb 1 to first-match `paseo workspace ls --json` by `cwd` (reuses `decoyWs` or `foWs`, failing distinct `workerWsID`); (1b) pass `codeWorktree` as `--path` to `workspace create` (fails `Cwd == fx.RepoRoot`); (1c) omit `--background` from Verb 1 `workspace create` (fails `background: true` and plain `workspace ls` absence).
 
-**AC-2 (VALUE) - A worktree-stage worker runs in a dedicated hidden workspace for that worktree, and that workspace is archived when the worktree is removed.**
-Verified by: the same targeted live run `go test -tags live -count=1 -timeout 15m -run '^TestLivePaseoDispatchSmoke$' ./internal/ensigncycle -v` continuing into `implementation` (`worktree: true`) and a Turn-2 `paseo send` teardown: (a) before teardown, `paseo ls --all --global --label spacedock.worker=paseo-smoke-implementation --json` reports a worker `workspaceId == wtWsID` with `wtWsID != foWs.WorkspaceID`, `wtWsID` appears in `paseo workspace ls --background --json` with `background: true` and `cwd == codeWorktree`, and `wtWsID` is absent from plain `paseo workspace ls --json`; (b) after Turn-2 teardown removes `codeWorktree`, `codeWorktree` does not exist on disk, `wtWsID` is absent from `paseo workspace ls --background --json`, and `foWs` remains active with the FO unarchived. Falsifying edits: (2a) drop `--background` from Verb 1 Mode B `workspace create` (fails `background: true` and plain `workspace ls` absence); (2b) omit `paseo workspace archive` on worktree removal (fails post-teardown absence from `workspace ls --background`).
+**AC-2 (VALUE) - Closing out a dispatched worker archives both the worker agent and its dedicated hidden workspace without touching the repository root or the dispatching first officer's workspace.**
+Verified by: Turn 2 (`paseo send`) of the same `TestLivePaseoDispatchSmoke` run instructing the FO to close out and archive the worker: (a) `paseo inspect` on the worker reports `Archived == true` with non-empty `ArchivedAt`; (b) `workerWsID` is absent from `paseo workspace ls --background --json`; (c) `foWs.WorkspaceID` and `decoyWs.WorkspaceID` remain active in `paseo workspace ls --json`, `inspect` on the FO reports `Archived == false`, and `fx.RepoRoot` remains intact on disk. Falsifying edits: (2a) omit `paseo workspace archive "$worker_workspace_id"` from Verb 5 (`workerWsID` stays active in `workspace ls --background`); (2b) archive `$PASEO_WORKSPACE_ID` (`foWs` disappears from `workspace ls`).
 
-**AC-3 (VALUE) - An ideation prototype edits code only in a granted prototype worktree, and no prototype worktree, branch, or hidden workspace remains at the ideation gate.**
-Verified by: targeted local live run `go test -tags live -count=1 -timeout 15m -run '^TestLivePaseoIdeationPrototypeSmoke$' ./internal/ensigncycle -v` driving a 2-pass ideation run: (a) pre-grant checkpoint after Pass 1 (worker proposes a prototype and stops): `git worktree list --porcelain` has only `fx.RepoRoot` and `fx.StateRoot`, `fx.RepoRoot` has clean `git status --porcelain` and unchanged `HEAD`, and no `refs/heads/prototype/*` exists; (b) mid-prototype checkpoint after FO grants `.worktrees/prototype-paseo-proto` and prototype worker finishes (before Turn-3 teardown): `.worktrees/prototype-paseo-proto` exists on branch `prototype/paseo-proto` containing `proto_probe.txt`, `fx.RepoRoot` has no `proto_probe.txt` and clean status, and the `${name}-proto` worker ran in a `background: true` workspace with `inspect.Cwd == protoWorktree`; (c) pre-gate checkpoint after Turn-3 teardown: `.worktrees/prototype-paseo-proto` and `refs/heads/prototype/paseo-proto` are absent, `protoWsID` is absent from `paseo workspace ls --background --json`, `frontmatter.worktree` is empty, and the entity body in `.spacedock-state` records the prototype marker (`PASEO-PROTO-SPIKE-OK`) in `## Risk evidence`. Falsifying edits: (3a) drop the no-unrequested-edit rule in `paseo-ensign-runtime.md` (Pass 1 edits `fx.RepoRoot`, failing pre-grant checkpoint); (3b) dispatch the granted prototype into `foWs` instead of `.worktrees/prototype-*` (fails isolation checkpoint); (3c) omit `git worktree remove`, `git branch -D`, or `paseo workspace archive` before the gate (fails pre-gate checkpoint).
+**AC-3 (VALUE) - Reconciliation after a first-officer interruption adopts an in-flight worker in its own repo-root workspace by `spacedock.worker` / `spacedock.epoch` labels without filtering on `Cwd`, spawns zero duplicates, and leaves no unarchived worker or workspace.**
+Verified by: targeted live run `go test -tags live -count=1 -timeout 15m -run '^TestLivePaseoAdoptionSmoke$' ./internal/ensigncycle -v` (`internal/ensigncycle/paseo_adoption_live_test.go`), asserting after FO-2 adopts W1 and reaches `done` (`verdict: PASSED`): `len(labeled) == 1`, `labeled[0].ID == w1ID`, `labeled[0].WorkspaceID != foWs.WorkspaceID`, `inspect(w1ID).Cwd == fx.RepoRoot` (even though `frontmatter.worktree` points to `.worktrees/spacedock-ensign-paseo-smoke`), zero extra agents exist, `w1` is archived, `labeled[0].WorkspaceID` is absent from `paseo workspace ls --background --json`, and `foWs.WorkspaceID` remains active. Falsifying edit: restore `inspect.Cwd == expected_cwd` (with `expected_cwd = codeWorktree`) in Roster Reconciliation step 2 — FO-2 rejects live `w1` (`inspect.Cwd == fx.RepoRoot != codeWorktree`) and spawns a duplicate worker, failing `len(labeled) == 1` and the zero-extra-agents check.
 
 ## Test plan
 
 | AC | Proof owner | Validation mode | Falsifying edit(s) | Estimated cost / complexity |
 |---|---|---|---|---|
-| AC-1 | Extend `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) | Live isolated Paseo daemon (`-tags live`, also runs in optional CI lane `.github/workflows/paseo-live-e2e.yml`) | Revert Verb 1 Mode A to first-match `workspace ls` by `cwd` → decoy workspace created before `foWs` wins | Low incremental cost: +1 non-worktree `ideation` worker turn (~60–90s) inside the existing isolated daemon and FO session |
-| AC-2 | Extend `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) | Live isolated Paseo daemon (same run as AC-1; Turn-2 `paseo send` splits pre-teardown `background: true` check from post-teardown archive check without polling races) | (a) Omit `--background` on Mode B `workspace create`; (b) omit `paseo workspace archive` on worktree removal | Low incremental cost: +1 short `paseo send` teardown turn (~20–30s); total `TestLivePaseoDispatchSmoke` stays ~3–5m (well inside CI's 15m timeout) |
-| AC-3 | New `TestLivePaseoIdeationPrototypeSmoke` (`internal/ensigncycle/paseo_prototype_live_test.go`) — separate proof owner justified because a 3-turn / 2-worker proposal→grant→teardown loop tests a distinct lifecycle and keeps CI's default smoke fast | Live isolated Paseo daemon (`-tags live`, local targeted run; optional to wire into CI later) | (a) Allow unrequested edits in Pass 1; (b) run granted prototype in `foWs` instead of `.worktrees/prototype-*`; (c) skip worktree/branch/workspace cleanup before gate | Moderate: 1 isolated daemon, 1 FO (3 turns via `paseo send`), 2 short workers (~4–6m total); reuses `startIsolatedPaseoDaemon`, `setupPaseoSplitRootFixture`, `waitForPaseoAgentIdle` with zero new harness machinery |
-| Structural / offline guards | Existing `go test ./...`, `go test ./... -race`, `spacedock status --workflow-dir docs/dev --validate` (`TestBootResidentDeferredLoadPointsResolve`, `TestFOInstructionComponentCaps`, `TestPaseoRuntimeAdaptersResolveOnDisk`, `TestPaseoLiveWorkflowSecurityAndModelSSOT`) | Deterministic offline | Broken `references/*.md` link in `paseo-fo-dispatch.md`, byte-cap breach in `first-officer-shared-core.md`, or hardcoded `codex.exec` model literal in `docs/runtime-live-ci.md` | Seconds; zero new prose-grep tests (banned by Proof policy) |
+| AC-1 | Extend `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) | Live isolated Paseo daemon (`-tags live`, also runs in optional CI lane `.github/workflows/paseo-live-e2e.yml`) | (a) Revert Verb 1 to first-match `workspace ls` by `cwd` → `decoyWs`/`foWs` reused; (b) pass `codeWorktree` to `workspace create --path` → `inspect.Cwd != fx.RepoRoot`; (c) drop `--background` → visible in plain `workspace ls` | Low incremental cost: +1 decoy workspace setup and Turn-1 pre-archive checkpoint inside existing daemon (~15s delta) |
+| AC-2 | Extend `TestLivePaseoDispatchSmoke` (`internal/ensigncycle/paseo_live_smoke_test.go`) | Live isolated Paseo daemon (Turn-2 `paseo send` closeout in same run, eliminating pre/post-archive polling races) | (a) Omit `paseo workspace archive` in Verb 5; (b) archive `$PASEO_WORKSPACE_ID` | Low incremental cost: +1 short `paseo send` archive turn (~15–20s); total smoke stays ~2–4m (well inside CI's 15m timeout) |
+| AC-3 | Extend `TestLivePaseoAdoptionSmoke` (`internal/ensigncycle/paseo_adoption_live_test.go`) | Live isolated Paseo daemon (`-tags live`, targeted local run) | Restore `inspect.Cwd == codeWorktree` filter in Roster Reconciliation → FO-2 fails to adopt repo-root W1 and spawns a duplicate | Negligible incremental cost: ~14 net lines of assertions on existing adoption smoke (0 extra agent turns) |
+| Structural / offline guards | Existing `go test ./...`, `go test ./... -race`, `spacedock status --workflow-dir docs/dev --validate` (`TestBootResidentDeferredLoadPointsResolve`, `TestFOInstructionComponentCaps`, `TestPaseoRuntimeAdaptersResolveOnDisk`, `TestPaseoLiveWorkflowSecurityAndModelSSOT`) | Deterministic offline | Broken `references/*.md` link in `paseo-fo-dispatch.md`, byte-cap breach in `first-officer-shared-core.md`, or hardcoded `codex.exec` model literal in `docs/runtime-live-ci.md` | Seconds; zero new prose-grep tests (banned by Proof policy) and zero new Go test files |
 
-- **Availability note:** Both live tests require local `paseo` CLI plus `codex` auth (or `SPACEDOCK_PASEO_LIVE_PROVIDER` override, e.g. `antigravity/gemini-4-neon`). If an implementation or validation ensign runs inside a sandbox that blocks nested `paseo daemon start` or `~/.codex/auth.json`, record the exact unavailability and execute the two targeted live runs from a daemon-capable host before the validation gate.
-- **Required CI lanes on PR:** Diff touches `skills/first-officer/references/paseo-fo-dispatch.md` and `skills/ensign/references/paseo-ensign-runtime.md` (Paseo adapters only; zero changes to Claude/Codex/Pi adapters or host-neutral core), so offline `go test ./...` plus targeted Paseo live runs (`TestLivePaseoDispatchSmoke` and `TestLivePaseoIdeationPrototypeSmoke`) govern verification. Detached adversarial audit applies because `skills/**` is a high-stakes surface.
+- **Availability note:** Both live tests require local `paseo` CLI plus `codex` auth (or `SPACEDOCK_PASEO_LIVE_PROVIDER` override, e.g. `antigravity/gemini-4-neon`). Because `TestLivePaseoDispatchSmoke` runs a CLI-only visible FO in an isolated daemon, it directly verifies the hidden `--background` workspace and `paseo ls` hiding; MCP `create_agent(..., background: true)` setting `agent.background: true` is verified by the cycle-2 spike above (`2b697815` vs `ba80b875`) until upstream Paseo CLI adds `paseo run --background`.
+- **Required CI lanes on PR:** Diff touches `skills/first-officer/references/paseo-fo-dispatch.md` and `skills/ensign/references/paseo-ensign-runtime.md` (Paseo adapters only; zero changes to Claude/Codex/Pi adapters or host-neutral core), so offline `go test ./...` plus targeted Paseo live runs (`TestLivePaseoDispatchSmoke` and `TestLivePaseoAdoptionSmoke`) govern verification. Detached adversarial audit applies because `skills/**` is a high-stakes surface.
 
 ### Feedback Cycles
 
@@ -421,3 +454,16 @@ Verified by: targeted local live run `go test -tags live -count=1 -timeout 15m -
 ### Summary
 
 Spiked Paseo 0.19.1 workspace/agent CLI and MCP responses, uncovering two load-bearing facts that reshaped the design: `paseo inspect` omits `workspaceId` (so Rule 1 reads `workspaceId` from `paseo ls --all --global --json` or MCP `get_agent_status` and verifies `.Cwd` via `paseo inspect`), and plain `paseo workspace ls` omits `--background` workspaces (so Mode B find-or-create and teardown must pass `--background`). Authored exact before/after wording for `paseo-fo-dispatch.md`, `paseo-ensign-runtime.md`, and `docs/runtime-live-ci.md` (including a condition-gated, self-retiring Safehouse interim rule for split-root worktree stages and direct `git worktree` FO-granted ideation prototypes), plus the live test plan and net LOC surface estimate.
+
+## Stage Report: ideation (cycle 2)
+
+- DONE: A placement rule matching the captain's direction (own hidden workspace per worker at the repository root, background agent by default, worktree named in the assignment), with the unsandboxed case decided and justified, and before/after wording for paseo-fo-dispatch.md Pre-Spawn, Verb 1, Verb 2, Verb 5 and Roster Reconciliation.
+  Revised the task body in place with one uniform rule (dedicated `--background` repo-root workspace per worker for both sandboxed and unsandboxed providers, justified by native Codex sandboxes and transparent Safehouse 0.5.2 plugin wrapping), dropped the three-condition Safehouse rule, stated the Paseo 0.19.1 CLI `--background` gap vs MCP `create_agent`, and wrote exact before/after wording for Pre-Spawn, Verb 1, Verb 2, Verb 5, Roster Reconciliation, Recovery Matrix, Runtime implementation, `paseo-ensign-runtime.md`, and `docs/runtime-live-ci.md`.
+- DONE: A spike on Safehouse 0.5.2: environment variables of a fresh agent, a background workspace created at the repo root twice (duplicates allowed?), and a background agent in it, all labelled spacedock.spike=ws-placement-c2 and archived after.
+  Verified on Paseo 0.19.1 + Safehouse 0.5.2 (this wrapped agent `2b697815` in `wks_4b9624ba7ceac57d` plus spike workspaces `wks_e8e999481aedc38d`/`wks_189420d40154612a` and `safehouse-codex/gpt-6-luna` agents `97f7ae34`/`675f06b2`, all archived afterwards with zero active leftovers): fresh agents have `PASEO_AGENT_ID`, `PASEO_WORKSPACE_ID`, `PASEO_AGENT_CWD`, `PASEO_HOME` and run `paseo` CLI; duplicate `--background` workspaces at `$repo_root` succeed with distinct IDs; `paseo run` inherits `agent.background` from caller (not `--workspace`) and lacks `--background`, though `--background` workspaces still hide agents from plain `paseo ls`.
+- DONE: ACs and a test plan rewritten for the new rule, with the prototype part reduced, and a net LOC estimate.
+  Rewrote `## Acceptance criteria` (AC-1, AC-2, AC-3) and `## Test plan` extending only existing `TestLivePaseoDispatchSmoke` and `TestLivePaseoAdoptionSmoke` (cut the 165-line prototype test and reduced prototype handling to 4 binding lines + 1 ensign bullet), bringing the estimate down from +291 to +62 net LOC (+129/-67 across 5 existing files, tolerance +20 to +110).
+
+### Summary
+
+Rewrote the ideation spec in place around the captain's direction: every dispatched worker gets its own dedicated hidden (`--background`) Paseo workspace at canonical `$repo_root` and runs as a background agent by default, with the assignment naming any worktree, reconciliation matching strictly by `spacedock.worker` / `spacedock.epoch` labels, and Verb 5 archiving both agent and workspace while guarding `$PASEO_WORKSPACE_ID`. Live spiking on Safehouse 0.5.2 + Paseo 0.19.1 confirmed `PASEO_WORKSPACE_ID` and `paseo` CLI availability inside fresh agents, proved duplicate `--background` repo-root workspaces are allowed and idempotently archivable (`removedDirectory: false`), and surfaced the CLI `paseo run` `--background` gap relative to MCP `create_agent`. Cutting the standalone prototype section and 165-line prototype test reduced the expected surface to +62 net LOC across 5 existing files.
