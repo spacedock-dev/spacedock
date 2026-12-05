@@ -7,7 +7,7 @@ completed:
 verdict:
 score:
 sprint: paseo-backend
-worktree:
+worktree: .worktrees/spacedock-ensign-paseo-dispatch-provider-permission-mode
 issue:
 pr:
 mod-block:
