@@ -220,6 +220,8 @@ No user-facing docs under `docs/site/` or `README.md` describe Paseo permission 
 | Row 8 deterministic `"Invalid mode"` 0-retry guard | AC-1 | Keep unconditional `a1` -> `a2` retry on all `AGENT_CREATE_FAILED` errors | Retrying the exact same invalid `--mode` fails identically a second time instead of surfacing Paseo's `Available modes: ...` message immediately. |
 | Extending `TestLivePaseoDispatchSmoke` (remove spoon-fed `--mode full-access`, add optional `SPACEDOCK_PASEO_LIVE_MODE` override, assert FO tool-log `paseo run` argv + `inspect.Mode`, isolate `PI_CODING_AGENT_DIR` when `pi/*` is selected) | AC-1, AC-2, AC-3 | Create a separate Pi-only or mode-only Paseo live test | Duplicates the isolated-daemon harness against "One proof owner per failure mode"; `TestLivePaseoDispatchSmoke` already owns FO -> worker Paseo dispatch and supports `SPACEDOCK_PASEO_LIVE_FO_PROVIDER` and `SPACEDOCK_PASEO_LIVE_PROVIDER`. |
 
+**Implementation note (first officer, 2026-12-04, after Safehouse 0.5.2):** whether a worker is sandboxed is not given by the provider name alone. Under Safehouse 0.5.2 a plain provider (for example `antigravity`) is wrapped when the host's Safehouse setting "sandbox plugin-supplied providers" is on, and refused otherwise. The probe for "sandboxed" reads the route Safehouse reports for the agent (agent metadata `paseo-safehouse.route`, e.g. `wrap`) or the provider's Safehouse status, not only a `safehouse-*` prefix.
+
 ## Risk evidence
 
 Spikes executed on 2026-12-04 against local Paseo `0.19.1` in throwaway `/tmp` directories (all spike agents and workspaces archived and cleaned up afterward):
