@@ -56,6 +56,25 @@ gates:
                 conn:
                     quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
                     source: CL, direct chat with the first officer, 2026-12-04
+            - id: gate-attempt:z2g8fst91a8ftjyqpxfcnjzc-ideation-2
+              briefing:
+                id: briefing:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-2:revision-1
+                digest: sha256:1d47a1b910f3f63f2c98967a31ebcd7b4d392ddc736a8d417f35ac054db9b5a5
+                room-ref: '@review/ideation/briefing-2'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:z2g8fst91a8ftjyqpxfcnjzc:ideation:2
+                briefing: briefing:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-2:revision-1
+                by: agent:first-officer
+                at: "2026-12-05T07:16:59.514229Z"
+                decision: approve
+                reason: 'Approve cycle-2 ideation under the conn: FO-supplied --skill-base, three-file check before any stamp, no host-cache probing; +119 net. Implementation queued behind the Pi-mode and placement tasks, which edit the same binding file.'
+                conn:
+                    quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
+                    source: CL, direct chat with the first officer, 2026-12-04
+              application:
+                target-stage: implementation
+                state: pending
 ---
 
 A worker dispatched through Paseo can load the ensign skill on any host, because its assignment names where the skill files are. Its stage report then has the canonical format on the first try.

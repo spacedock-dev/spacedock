@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-2:revision-1",
+  "question": "Approve the cycle-2 ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-2:revision-1:item-1",
+      "uri": "git-root://state/006693f31908dee2e95af1e5312ee0bf3bd98da9/paseo-assignment-names-ensign-skill-path.md",
+      "rev": "sha256:ff451a9dfa9d6902fd80f644a695db5597239c03d707b417336d5e561bc11342",
+      "mediaType": "text/markdown",
+      "summary": "Approve. The first officer passes --skill-base from the directory it loaded its own first-officer skill from (each host exposes it: Claude base directory, Codex skill path, Pi location); the build checks the three ensign files and writes absolute paths, failing closed before any stamp; SPACEDOCK_REPO_ROOT is the fallback. No host-cache probing. +119 net across 10 files, production +45."
+    }
+  ]
+}
