@@ -37,6 +37,28 @@ gates:
               application:
                 target-stage: ideation
                 state: consumed
+        - id: gate:c1xh3pb50kjq2w2hx4155gr4:ideation
+          stage: ideation
+          attempts:
+            - id: gate-attempt:c1xh3pb50kjq2w2hx4155gr4-ideation-1
+              briefing:
+                id: briefing:c1xh3pb50kjq2w2hx4155gr4:ideation:attempt-1:revision-1
+                digest: sha256:4562f173a19fd693b61b94a2d02ee9bfdfdbdeeffa4b2e6558c4f5d40809a0b8
+                room-ref: '@review/ideation/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:c1xh3pb50kjq2w2hx4155gr4:ideation:1
+                briefing: briefing:c1xh3pb50kjq2w2hx4155gr4:ideation:attempt-1:revision-1
+                by: agent:first-officer
+                at: "2026-12-05T07:12:18.369906Z"
+                decision: approve
+                reason: 'Approve ideation under the conn, with two conditions: (1) reuse the existing Codex plugin inventory (codex plugin list --json) for the installed/enabled/recorded checks, and add the config.toml line scan only if the inventory cannot see the recorded-but-empty-cache state; (2) cap the change at about +200 net (approved band was +219 to +359; implementation reports against +200 and stops to ask if it cannot fit).'
+                conn:
+                    quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
+                    source: CL, direct chat with the first officer, 2026-12-04
+              application:
+                target-stage: implementation
+                state: pending
 ---
 
 After `spacedock install --host codex` reports success, a Codex session on that host can load the Spacedock skills, and `spacedock doctor` fails when it cannot.

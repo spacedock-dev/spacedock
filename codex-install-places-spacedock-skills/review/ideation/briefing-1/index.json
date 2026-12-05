@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:c1xh3pb50kjq2w2hx4155gr4:ideation:attempt-1:revision-1",
+  "question": "Approve the ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:c1xh3pb50kjq2w2hx4155gr4:ideation:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/f6c58acdfee59325c702df004af877e9914c4e2a/codex-install-places-spacedock-skills.md",
+      "rev": "sha256:bd47f56dfe88193a49f65c146301c7e920ad15a10742ea590c148a7f51ff22dc",
+      "mediaType": "text/markdown",
+      "summary": "Approve with conditions. Clean-home repro on codex-cli 0.173.0: install works (spacedock:ensign loads from plugins/cache); the field failure is not reproduced, but doctor prints OK while Codex cannot load the skills in three broken states (skills removed, plugin disabled, plugin recorded with an empty cache), and install inherits that exit 0. Fix: a skill-readiness check in doctor and a post-install guard. Conditions: reuse the existing plugin inventory rather than adding a config.toml line scanner unless the inventory misses the recorded-but-empty state; cap at about +200 net."
+    }
+  ]
+}
