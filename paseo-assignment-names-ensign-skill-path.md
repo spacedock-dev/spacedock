@@ -2,7 +2,7 @@
 title: A Paseo assignment tells the worker where the ensign skill is
 status: ideation
 source: "CL, 2026-12-04: field report from a Pi first officer on another host; Codex workers dispatched through Paseo had no ensign skill and improvised the Stage Report format"
-started:
+started: 2026-12-05T07:00:21Z
 completed:
 verdict:
 score:
