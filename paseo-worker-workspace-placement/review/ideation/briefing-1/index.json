@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-1:revision-1",
+  "question": "Approve the ideation design for implementation, or send it back?",
+  "artifacts": [
+    {
+      "id": "artifact:34b39nrn6nwayradk3c50c8n:ideation:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/0430de33d12e876bade767c1b70698ffa4aaa06d/paseo-worker-workspace-placement.md",
+      "rev": "sha256:22f48d3c27a03a462a9d6e41aeb3294abe777d84f02255892b0a406daa317fbc",
+      "mediaType": "text/markdown",
+      "summary": "Recommend revise. Rules 1 and 2 are sound and spiked (workspaceId comes from paseo ls or get_agent_status, not inspect; hidden workspaces need workspace ls --background; workspace archive leaves the directory). Cut: the 165-line live prototype test and the 25-line prototype procedure (prototypes are rare; keep a few lines and prove the grant with a one-off run); the Safehouse interim trigger's third condition (no grant covers the state checkout), which the first officer cannot probe; use safehouse-* plus split-root. Estimate +291 should fall to about +120."
+    }
+  ]
+}
