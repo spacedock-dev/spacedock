@@ -7,7 +7,7 @@ completed:
 verdict:
 score:
 sprint: paseo-backend
-worktree:
+worktree: .worktrees/spacedock-ensign-codex-install-places-spacedock-skills
 issue:
 pr:
 mod-block:
