@@ -37,6 +37,25 @@ gates:
               application:
                 target-stage: ideation
                 state: consumed
+        - id: gate:z2g8fst91a8ftjyqpxfcnjzc:ideation
+          stage: ideation
+          attempts:
+            - id: gate-attempt:z2g8fst91a8ftjyqpxfcnjzc-ideation-1
+              briefing:
+                id: briefing:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-1:revision-1
+                digest: sha256:ceae7d5053e384c08cfbf6499c59a46bb9a060adf4141ff2dbb98c0ffb6b61b4
+                room-ref: '@review/ideation/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:z2g8fst91a8ftjyqpxfcnjzc:ideation:1
+                briefing: briefing:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-1:revision-1
+                by: agent:first-officer
+                at: "2026-12-05T07:09:00.139694Z"
+                decision: revise
+                reason: 'Revise under the conn: scope out of proportion (+469, a five-level search over --plugin-dir, env, launcher-adjacent, source checkout and host plugin caches). Simpler direction: the first officer knows its own skill base (the plugin directory it loaded skills/first-officer from); it passes that base to dispatch build (a flag, or an env the front door already sets), the build writes absolute paths for skills/ensign under it, and fails closed (exit 1, before any stamp) when the base is missing or incomplete. Keep the three-file check and the pre-stamp ordering; drop host-cache probing and the front-door env propagation unless the simple path cannot work. Target well under +150.'
+                conn:
+                    quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
+                    source: CL, direct chat with the first officer, 2026-12-04
 ---
 
 A worker dispatched through Paseo can load the ensign skill on any host, because its assignment names where the skill files are. Its stage report then has the canonical format on the first try.

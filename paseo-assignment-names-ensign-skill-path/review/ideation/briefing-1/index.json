@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-1:revision-1",
+  "question": "Approve the ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:z2g8fst91a8ftjyqpxfcnjzc:ideation:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/c55ae9d3b0fbb13d394d8fe3039d10ef9081ed45/paseo-assignment-names-ensign-skill-path.md",
+      "rev": "sha256:2332d7a9ddb3ad262b0c492c673a664da6c2bd62cbf78f2462cefc7d2e79a9bd",
+      "mediaType": "text/markdown",
+      "summary": "First officer recommends revise: +469 net with a five-level resolution chain probing host plugin caches is out of proportion. The first officer already knows where its own skills are (it loaded skills/first-officer from a plugin base); pass that base to dispatch build and fail closed when it is missing."
+    }
+  ]
+}
