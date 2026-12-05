@@ -3,7 +3,7 @@
 **Target release train:** `0.29.x` (movable line — rebindable without changing member frontmatter).
 **Members:** `spacedock status --workflow-dir docs/dev --where sprint=paseo-backend` (drivable: `--where 'sprint-readiness != defer'`).
 
-**Goal.** Let any Paseo-hosted first officer (Claude, Codex, Pi, or Antigravity) dispatch fresh ensigns through Paseo and verify the work from Git, instead of through the host's native subagents.
+**Goal.** Dispatching through Paseo is a natural experience: a Paseo-hosted first officer (Claude, Codex, Pi, or Antigravity) dispatches fresh ensigns through Paseo and verifies the work from Git, with no hand-written workarounds. Workers land where the captain expects to find them, start in a permission mode their provider supports, can load the ensign skill on any host, and can reach the code and the state they must write, sandboxed or not.
 
 **Deliverable.** One host-neutral Paseo dispatch path (`spacedock dispatch build --host paseo`, `skills/ensign/references/paseo-ensign-runtime.md`, and CLI-first `skills/first-officer/references/paseo-fo-dispatch.md` wired from `PASEO_AGENT_ID`), proven by a real isolated-daemon live smoke (`TestLivePaseoDispatchSmoke`), followed by restart adoption and recovery (`TestLivePaseoAdoptionSmoke`). [Staff report](staff-report.md)
 
@@ -24,43 +24,28 @@ Doing this at the Paseo layer supersedes direct per-host integrations such as `2
 - **Optional CI lane (like `pi-live`, not required).** Runs `TestLivePaseoDispatchSmoke` with `codex/gpt-6-luna` on the existing Codex subscription (`CODEX_AUTH_JSON`). Locally overridable via `SPACEDOCK_PASEO_LIVE_PROVIDER` (e.g. `antigravity/gemini-4-neon`) and `SPACEDOCK_PASEO_BIN`.
 - **Ownership & lifecycle.** Spacedock owns the worktree, assignment, and write scope; Paseo owns the workspace and worker handle (`spacedock.*` labels). Archive verified workers; never archive the FO while a child worker is live.
 
-## Sequence
-
-1. **`paseo-dispatch-backend` (local lane + E2E test).**
-   - Add `--host paseo` to `spacedock dispatch build` + `skills/ensign/references/paseo-ensign-runtime.md`.
-   - Add `skills/first-officer/references/paseo-fo-dispatch.md` (5 CLI verbs) + `PASEO_AGENT_ID` selection in `skills/first-officer/SKILL.md`.
-   - Add `TestLivePaseoDispatchSmoke` in `internal/ensigncycle/` (isolated daemon, `SPACEDOCK_PASEO_BIN`, `SPACEDOCK_PASEO_LIVE_PROVIDER` defaulting to `codex/gpt-6-luna`, durable Git + archive assertions) and wire an optional (non-required) CI workflow lane using `codex/gpt-6-luna` on the Codex subscription.
-2. **`paseo-worker-adoption-and-recovery` (resilience follow-up).**
-   - Persist a lean 10-field FO-owned H2 `## Paseo Worker` YAML record (`agent_id`, `workspace_id`, `server_id`, `stage`, `epoch`, `cwd`, `pre_dispatch_state_rev`, `requested`/`returned` `{provider, mode, thinking}`, 4-state enum `running | archived | superseded | held`, optional `hold_reason`) in the task so a restarted FO adopts live workers instead of double-dispatching.
-   - Add `paseo inspect`-verified lost-create-receipt reconciliation, timeout/dead-worker/duplicate-event recovery (single-retry-then-hold), and cascade-archive guards to `paseo-fo-dispatch.md`.
-   - Prove with `TestLivePaseoAdoptionSmoke` (stop FO-1 via `paseo stop` mid-stage, boot fresh FO-2, assert single worker and clean completion).
-
 ## Sprint lifecycle checklist
 
-**Shape — Shaping FO**
-- [x] **Scope-lock** — 2-task local lane (`936`, `x9m`) bound to target train `0.29.x`; remote workers and child-to-parent questions deferred; optional CI lane on `codex.exec` from `internal/release/live_models.txt`.
-- [x] **Carve** — `936` and `x9m` filed with `sprint: paseo-backend`, `sprint-readiness: ready`, backlog gates approved and consumed.
-- [x] **Ideate** — `936` (`9a33ac400`) and `x9m` (`7fa04fd68`) ideated on `127.0.0.1:6769` (`antigravity/gemini-4-neon` `high`).
-- [x] **Preflight staff review** — independent reviewer (`640e95c4`) wrote [staff-review.md](staff-review.md) (`8447132f3`); all 8 Material findings (`M1`–`M8`) folded in `495c35a93` (`x9m`) and `944f6dfdc` (`936`).
-- [x] **Present & approve ideation gates** — both gates approved by captain and consumed to `implementation`.
-- [x] **Package** — cold-boot Commander package written at [dispatch-sprint-execution.md](dispatch-sprint-execution.md).
+Sprint-level steps only. Members and their state are the query above; per-member progress lives in the driving session's handoffs.
 
-**Drive — Commander (cold-booted on `127.0.0.1:6769`, Safehouse + `paseo-safehouse.paseo-access=daemon`)**
-- [x] Wave 1: `936` (`paseo-dispatch-backend`) implementation → validation + detached adversarial audit → PR #893 opened
-- [x] Wave 2: `x9m` (`paseo-worker-adoption-and-recovery`, stacked atop `936`) implementation → validation + detached adversarial audit → stacked PR #895 opened
-- [ ] Pre-merge sprint-wide antipattern audit (independent reviewer over assembled stack `origin/main..01d66ed16` before merging PR #893 / PR #895; route any ship-blockers back to the responsible ensign/PR)
-- [ ] Merge stack to `main` (PR #893 → retarget & merge PR #895 after green required live CI)
-- [ ] Commander friction ledger finalized (`commander-frictions.md`)
-- [ ] Cut release (captain authorizes)
+- Scope-lock with the captain, bound to the target train above.
+- Carve members (`sprint: paseo-backend`), each through its backlog gate.
+- Ideate members; independent preflight staff review before their ideation gates.
+- Drive members to merge.
+- Pre-cut antipattern audit by a fresh reviewer over the merged sprint, before any tag that carries it.
+- Friction ledger kept current ([commander-frictions.md](commander-frictions.md)).
+- Release cut (captain authorizes).
 
 ## Definition of done
 
-Through the installed binding and `TestLivePaseoDispatchSmoke`, a real Paseo FO:
+Through the installed binding and `TestLivePaseoDispatchSmoke`, a real Paseo first officer:
 - builds a host-neutral `--host paseo` assignment and adopts the stamped worktree;
-- dispatches a fresh Paseo worker (`codex/gpt-6-luna` in CI, overridable to `antigravity/gemini-4-neon` locally);
-- verifies the worker's own code and split-root state commits with notifications off;
-- archives the verified worker;
-- (after task 2) adopts a running worker across an FO restart without spawning a second one.
+- dispatches a fresh Paseo worker (`codex/gpt-6-luna` in CI, overridable to `antigravity/gemini-4-neon` locally) and verifies its code and split-root state commits with notifications off;
+- archives the verified worker, and adopts a running worker across a first-officer restart without spawning a second one;
+- places each worker predictably: a stage without a worktree in the dispatching first officer's own workspace, a worktree stage in one hidden workspace per task, never in another session's workspace;
+- starts each worker in a mode its provider supports, following the front door (bypass when sandboxed, auto when not, the captain's override wins), and a Pi worker starts with no mode;
+- dispatches workers that load the ensign skill on a host with no skill loader for it, and write a canonical stage report on the first try;
+- needs no hand-written note in the assignment for any of the above.
 
 ## Related work outside this sprint
 
