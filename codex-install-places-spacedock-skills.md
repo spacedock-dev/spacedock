@@ -1,6 +1,6 @@
 ---
 title: spacedock install --host codex leaves Codex able to load the Spacedock skills
-status: backlog
+status: ideation
 source: "CL, 2026-12-04: field report from a Pi first officer on another host; install reported success and doctor reported the plugin installed, but Codex had no Spacedock skills"
 started:
 completed:
@@ -36,7 +36,7 @@ gates:
                     source: CL, direct chat with the first officer, 2026-12-04
               application:
                 target-stage: ideation
-                state: pending
+                state: consumed
 ---
 
 After `spacedock install --host codex` reports success, a Codex session on that host can load the Spacedock skills, and `spacedock doctor` fails when it cannot.
