@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-3:revision-1",
+  "question": "Approve the cycle-3 ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:34b39nrn6nwayradk3c50c8n:ideation:attempt-3:revision-1:item-1",
+      "uri": "git-root://state/962699edf3ec2f17b476cb507f35144aac84dadd/paseo-worker-workspace-placement.md",
+      "rev": "sha256:7f02c18183628009b641c4f39d7304f9d94eb36bc0a2b0ebb6879a5216d4e0b9",
+      "mediaType": "text/markdown",
+      "summary": "Recommend approve. Applies CL's rule: no-worktree stages run in the dispatching FO's workspace (PASEO_WORKSPACE_ID); worktree stages share one hidden repo-root workspace per task, titled spacedock:{slug}, found by title+cwd+background via workspace ls --background (the only key CLI and MCP both see; Paseo has no workspace labels and allows duplicate titles, so the binding lists before creating and sweeps all matches at teardown). Workers are archived per stage; the task workspace only when the worktree is removed. +95 net across 5 files."
+    }
+  ]
+}

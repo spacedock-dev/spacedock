@@ -69,6 +69,24 @@ gates:
                 reason: |-
                     Revise ideation for briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-2:revision-1 (sha256:71901a936567484570f5b0bbdf94fa7222827e2967b287633d7f39e0823345c7). CL: "Each worker gets its own hidden workspace at the repo root => no, each worker gets their hidden workspace keyed by the task slug. for those without worktree, use the launcher's workspace."
                     Via: CL, direct chat with the first officer, 2026-12-04.
+            - id: gate-attempt:34b39nrn6nwayradk3c50c8n-ideation-3
+              briefing:
+                id: briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-3:revision-1
+                digest: sha256:3dd0a39a20c9ab6641aff18a4abb9c8ae3450ca253bb574b33e24376ed1662d5
+                room-ref: '@review/ideation/briefing-3'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:34b39nrn6nwayradk3c50c8n:ideation:3
+                briefing: briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-3:revision-1
+                by: person:captain
+                at: "2026-12-05T05:22:13.544905Z"
+                decision: approve
+                reason: |-
+                    Approve ideation: CL said "approve" for briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-3:revision-1 (sha256:3dd0a39a20c9ab6641aff18a4abb9c8ae3450ca253bb574b33e24376ed1662d5).
+                    Via: CL, direct chat with the first officer, 2026-12-04.
+              application:
+                target-stage: implementation
+                state: pending
 ---
 
 A first officer that dispatches through Paseo places workers by stage: non-worktree stages run in the dispatching first officer's own workspace (`$PASEO_WORKSPACE_ID`), while worktree stages (and granted ideation prototypes) share one hidden (`--background`) workspace per task rooted at the canonical repository root and keyed by title `spacedock:{slug}`. Workers run as background agents by default, receive any assigned worktree in the dispatch assignment, reconcile strictly by `spacedock.worker` / `spacedock.epoch` labels rather than `Cwd`, and are archived per stage; the task's hidden workspace is archived only when the task's worktree is removed (merge or teardown).
