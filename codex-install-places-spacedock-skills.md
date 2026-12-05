@@ -211,6 +211,8 @@ Verified by: deterministic fixtures in `internal/cli/codex_skills_test.go` drivi
 
 ### Feedback Cycles
 
+- 2026-12-04, implementation size (first officer under CL's conn): net +230 against the ~+200 condition, accepted. Production is +77; the excess is tests. The config.toml header check is kept because a probe showed `codex plugin list` reports nothing installed when the plugin is recorded with an empty cache.
+
 ## Stage Report: ideation
 
 - DONE: A reproduction on a fresh throwaway CODEX_HOME under /tmp (never the user's ~/.codex): what `spacedock install --host codex` writes, where the installed Codex version loads plugin skills from, and what `spacedock doctor` checks; recorded with exact paths.
