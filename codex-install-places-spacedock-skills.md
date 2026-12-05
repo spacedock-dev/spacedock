@@ -1,6 +1,6 @@
 ---
 title: spacedock install --host codex leaves Codex able to load the Spacedock skills
-status: implementation
+status: validation
 source: "CL, 2026-12-04: field report from a Pi first officer on another host; install reported success and doctor reported the plugin installed, but Codex had no Spacedock skills"
 started: 2026-12-05T07:00:25Z
 completed:
