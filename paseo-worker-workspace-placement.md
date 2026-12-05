@@ -407,6 +407,8 @@ Verified by: targeted local live run `go test -tags live -count=1 -timeout 15m -
 
 ### Feedback Cycles
 
+1. 2026-12-04, ideation, revise (CL, direct chat). Direction: each dispatched worker gets its own Paseo workspace, hidden (background), whose path is the repository root rather than the task worktree, at least when the worker is sandboxed; the agent is a background agent by default; the assignment names the worktree. First-officer findings carried with it: cut the prototype procedure and its 165-line live test to a few binding lines plus the ensign bullet; drop the three-condition Safehouse rule, which this direction replaces; the spike's environment findings came from a Safehouse plugin older than 0.5.0 — on 0.5.2 a Paseo agent has PASEO_AGENT_ID, PASEO_WORKSPACE_ID and PASEO_AGENT_CWD and can run the paseo CLI, so re-check and use PASEO_WORKSPACE_ID; reconciliation matches workers by spacedock.worker/epoch labels, not cwd.
+
 ## Stage Report: ideation
 
 - DONE: A spike showing what `paseo inspect "$PASEO_AGENT_ID"` (or the MCP equivalent) returns for the caller's own workspace, from inside a Paseo agent, so rule 1 rests on an observed field.
