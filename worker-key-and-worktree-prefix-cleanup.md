@@ -8,7 +8,7 @@ verdict:
 score:
 worktree: .worktrees/spacedock-ensign-worker-key-and-worktree-prefix-cleanup
 issue:
-pr:
+pr: 911
 mod-block:
 id: pg0rzafy5htxakrp2wve9fve
 gates:
