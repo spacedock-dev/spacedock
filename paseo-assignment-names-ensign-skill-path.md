@@ -287,6 +287,8 @@ Verified by: a deterministic `dispatch build --host paseo --stamp` fixture with 
 
 ### Feedback Cycles
 
+1. 2026-12-04, ideation, revise (first officer under CL's conn for the 0.29.0-pre1 tasks). Scope out of proportion (+469, five-level search over host plugin caches). Direction: the first officer passes the skill base it loaded its own skills from; the build writes absolute paths under it and fails closed before any stamp when the base is missing or incomplete. Keep the three-file check and pre-stamp ordering; drop host-cache probing unless the simple path cannot work. Target well under +150.
+
 ## Stage Report: ideation
 
 - DONE: How `dispatch build` can know the ensign skill's absolute location on each install shape (Homebrew, source build, --plugin-dir, Claude/Codex/Pi plugin caches), with the chosen source and what the build does when none resolves.
