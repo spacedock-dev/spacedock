@@ -45,36 +45,159 @@ After `spacedock install --host codex` reports success, a Codex session on that 
 
 Field report (2026-12-04, from a Pi first officer dispatching through Paseo on another host): `spacedock install --host codex` reported success and `spacedock doctor` reported the Codex plugin installed, but `~/.codex/skills` held only `cache` and `~/.codex/plugins` was empty. Codex workers on that host had no ensign skill, and improvised their Stage Report format (companion task `paseo-assignment-names-ensign-skill-path`). Only the Pi runtime had the skills.
 
-So install and doctor disagree with what Codex can actually load. Any worker another first officer dispatches on that host repeats the problem.
+A clean throwaway reproduction on this Mac (`codex-cli 0.173.0`, `/tmp/sd-main/spacedock` `0.29.0-pre1+dev.519b4d9.dirty`) confirmed that Codex loads plugin skills from `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/` (not `$CODEX_HOME/skills/`), and exposed the exact gap between what `install`/`doctor` check and what Codex actually loads:
+
+1. **`spacedock doctor --host codex` checks only `.codex-plugin/plugin.json` version compatibility (`internal/cli/host_exec.go:144-192`, `internal/cli/init.go:104-143`), never skill loadability:**
+   - **Missing skill files:** `codexCacheManifestAt` stats only `.codex-plugin/plugin.json`. Removing `skills/` or `skills/ensign/SKILL.md` under the cached plugin root leaves `doctor --host codex` printing `OK: spacedock binary ... and plugin ... are compatible.` and exiting `0`, while `codex debug prompt-input` drops `spacedock:ensign`.
+   - **Disabled plugin:** `codexEntryInstalled` (`host_exec.go:205-218`) matches `installed` in `installed, disabled`, and `printSiblingConflict` ignores a disabled selected plugin. With `enabled = false` in `$CODEX_HOME/config.toml`, `doctor --host codex` prints `OK` and exits `0`, while `codex debug prompt-input` loads zero Spacedock skills.
+   - **Recorded plugin with empty/missing cache (the field host's empty `plugins/` state):** When `[plugins."spacedock@..."]` is recorded in `$CODEX_HOME/config.toml` (or in `PluginInventory`) while `$CODEX_HOME/plugins/cache/...` is empty or missing, `resolveCodexManifest` returns `""`, `ManifestVerdict` returns `NoPluginFound`, and `doctor --host codex` exits `0` (and `Versions` prints `No problems found.`).
+2. **`spacedock install --host codex` exits `0` even when post-install verification finds no loadable plugin/skills (`internal/cli/init.go:80-88`):**
+   - `runInitWithProgress` delegates straight to `runDoctorWithProgress`, where `NoPluginFound` exits `0`. If `codex plugin add` exits `0` without landing an enabled plugin with skills under `$CODEX_HOME/plugins/cache/...` (for example on `features.plugins = false`, an incompatible Codex version, or a broken cache write), `spacedock install --host codex` reports success (exit `0`).
 
 ## Proposed approach
 
-{Ideation fills this in. First reproduce on a clean Codex home: what install writes, where Codex looks for plugin skills in its current version, and what doctor checks. Then make doctor check the path Codex reads, and install place the skills there (or fail).}
+Keep Codex's native plugin-cache install mechanism (`codex plugin marketplace add` + `codex plugin add`, which `codex-cli 0.173.0` loads natively as namespaced `spacedock:*` skills from `$CODEX_HOME/plugins/cache/<marketplace>/spacedock/<version>/skills/`). Do **not** copy or symlink skills into `$CODEX_HOME/skills/` — Codex loads `$CODEX_HOME/skills/` without the `spacedock:` namespace, which would collide with plugin skills and drift from `codex plugin remove` / channel switches.
+
+Instead, close both halves of the verification gap in `internal/cli/`:
+
+1. **Add Codex skill-readiness verification (`internal/cli/codex_skills.go`):**
+   - Define `codexRequiredSkills = []string{"ensign", "first-officer"}`.
+   - Add `checkCodexSkillReadiness(resolved string, inventory []pluginInventoryEntry, codexHomeDir string) string`:
+     - **When `resolved != ""`** (a cached `.codex-plugin/plugin.json` resolved):
+       1. Determine the active plugin ID (`codexLocalPluginID` if `resolved` is under `<codexHome>/plugins/cache/spacedock-local/`, else `channelPluginID(devBranch)`). If `inventory` reports that ID with `Installed: true` and `Enabled: false`, return a failure naming the plugin ID and `<codexHome>/config.toml`.
+       2. Resolve the plugin root (`filepath.Dir(filepath.Dir(resolved))` when parent is `.codex-plugin`, else `filepath.Dir(resolved)`) and read the optional `"skills"` field from `plugin.json` (defaulting to `"./skills"`, matching Codex's own fallback verified in spike Case 5; reject path traversal outside `pluginRoot`). Stat `<skillsRoot>/ensign/SKILL.md` and `<skillsRoot>/first-officer/SKILL.md` as regular files; if either is absent, return a failure naming the exact missing file path and `spacedock install --host codex`.
+     - **When `resolved == ""`** (no cached manifest resolved):
+       1. Check whether a Spacedock plugin is recorded either in `inventory` (`codexLocalPluginID` or `channelPluginID(devBranch)` with `Installed: true`) or in `<codexHome>/config.toml` under a `[plugins."spacedock@..."]` table header (stdlib line scan; no third-party TOML dependency).
+       2. If recorded, return a failure naming the recorded plugin ID, where it is recorded, and the missing expected path `<codexHome>/plugins/cache/<marketplace>/spacedock` (plus `spacedock install --host codex`).
+       3. If not recorded anywhere, return `""` (genuinely unconfigured host).
+2. **Wire skill-readiness and post-install non-empty enforcement into `doctor` and `install` (`internal/cli/init.go`):**
+   - Factor `runDoctorWithProgress` over an internal `runDoctorChecked(..., requireInstalled bool)` helper (`runDoctor` and `--check` pass `false`; `runInitWithProgress`'s non-`--check` `codex` arm passes `true`).
+   - When `host == "codex"` (and `--plugin-manifest` was not explicitly passed):
+     - Run `checkCodexSkillReadiness(resolved, inventory, codexHome())` under a `"Check Codex Spacedock skills"` progress span. If non-empty, write it to `stderr` and return exit `1`.
+     - If `requireInstalled && result.Verdict == contract.NoPluginFound`, write a `MISSING:` error to `stderr` naming `<codexHome>/plugins/cache/<channelMarketplace>/spacedock` and return exit `1`.
+
+### Before / after behavior
+
+| Scenario | Before | After |
+|---|---|---|
+| Clean `CODEX_HOME` + `spacedock install --host codex` | Installs to `$CODEX_HOME/plugins/cache/<mkt>/spacedock/<ver>/`, exits `0` without checking skills or enablement. | Installs to `$CODEX_HOME/plugins/cache/<mkt>/spacedock/<ver>/`, verifies manifest + enabled + `skills/ensign/SKILL.md` & `skills/first-officer/SKILL.md`, exits `0`. |
+| `spacedock install --host codex` where `codex plugin add` exits `0` but leaves no cached plugin/skills (or `features.plugins = false`) | Prints `no installed Spacedock plugin found...` and exits `0`. | Writes `MISSING:` naming `$CODEX_HOME/plugins/cache/<mkt>/spacedock` to `stderr` and exits `1`. |
+| `spacedock doctor --host codex` with manifest intact, `skills/` or `skills/ensign/SKILL.md` absent | Prints `OK: ... are compatible.` and exits `0`. | Writes `MISSING:` naming the exact missing `SKILL.md` path to `stderr` and exits `1`. |
+| `spacedock doctor --host codex` with `[plugins."spacedock@..."]` in `config.toml` (or in `codex plugin list`) and empty `$CODEX_HOME/plugins/` | Prints `no installed Spacedock plugin found...` and exits `0`. | Writes `MISSING:` naming the recorded plugin ID and missing `$CODEX_HOME/plugins/cache/<mkt>/spacedock` path to `stderr` and exits `1`. |
+| `spacedock doctor --host codex` with plugin `installed, disabled` (`enabled = false`) | Prints `OK: ... are compatible.` and exits `0`. | Writes `DISABLED:` naming the plugin ID and `$CODEX_HOME/config.toml` to `stderr` and exits `1`. |
+| `spacedock doctor --host codex` on a genuinely unconfigured `CODEX_HOME` (nothing recorded) | Prints `no installed Spacedock plugin found...` and exits `0`. | Unchanged (`NoPluginFound`, exit `0`). |
+
+### Mechanism justification
+
+- **Codex skill-readiness check (`checkCodexSkillReadiness`):**
+  - *Value AC served:* AC-2 (and AC-1 post-install verification).
+  - *Simplest alternative considered:* Only stat `skills/` inside `codexCacheManifestAt` and return `""` when missing.
+  - *Why insufficient:* Returning `""` turns a broken/incomplete install into `NoPluginFound` (exit `0`) instead of failing non-zero and naming the missing path, and it misses both the `enabled = false` state and the field-host state (recorded in `config.toml`, empty `plugins/`).
+- **Post-install `requireInstalled` guard in `runInitWithProgress` (`case "codex"`):**
+  - *Value AC served:* AC-1 (prevents `spacedock install --host codex` from reporting success when Codex has no loadable Spacedock skills).
+  - *Simplest alternative considered:* Rely on `codex plugin add` exit code alone.
+  - *Why insufficient:* If Codex exits `0` while writing to a different path or with `features.plugins = false`, `install` currently falls through to `NoPluginFound` (exit `0`). A post-install check directly verifies the on-disk state Codex reads.
+- **Keep native Codex plugin cache (no copy into `$CODEX_HOME/skills/`):**
+  - *Value AC served:* AC-1 (Codex loads namespaced `spacedock:ensign` / `spacedock:first-officer`).
+  - *Simplest alternative considered:* Copy `skills/*` into `$CODEX_HOME/skills/`.
+  - *Why insufficient:* Spike-verified on `codex-cli 0.173.0` that plugin skills load natively from `$CODEX_HOME/plugins/cache/<mkt>/spacedock/<ver>/skills/` under the `spacedock:` namespace; copying into `$CODEX_HOME/skills/` strips the namespace and drifts from plugin removal/channel switching.
+
+### Documentation diff
+
+None required: `docs/site/get-started/install.md:66` already directs Codex users to `spacedock doctor --host codex` and follow its output without enumerating internal checks, and `docs/runtime-support.md:82` already describes `doctor --host <host>` as manifest/package/runtime health verification. The new failure diagnostics are self-contained on `stderr`.
 
 ## Risk evidence
 
-Backlog: field report only; not reproduced on this Mac, where `~/.codex/plugins` has a `cache` entry. The host's Codex version is unknown.
+Spike executed on a fresh throwaway `HOME` and `CODEX_HOME` under `/tmp/codex-install-places-spacedock-skills-repro/{home,codex_home}` (deleted after capture; `~/.codex` untouched) using `/tmp/sd-main/spacedock` (`0.29.0-pre1+dev.519b4d9.dirty`, edge channel `spacedock@spacedock-edge`) and `/opt/homebrew/bin/codex` (`codex-cli 0.173.0`, feature `plugins` stable=true):
+
+1. **Pre-install baseline (`codex debug prompt-input "hello"`):**
+   - `### Skill roots`: only `r0 = /private/tmp/codex-install-places-spacedock-skills-repro/codex_home/skills/.system` (`imagegen`, `openai-docs`, `skill-creator`, `skill-installer`). No `spacedock:*`.
+2. **After `spacedock install --host codex --verbose` (exit `0`):**
+   - Exact files written under `$CODEX_HOME`:
+     - `$CODEX_HOME/config.toml` (`[marketplaces.spacedock-edge]`, `[marketplaces.spacedock]`, `[plugins."spacedock@spacedock-edge"] enabled = true`, plus `subspace@spacedock` and `compass@spacedock`)
+     - `$CODEX_HOME/.tmp/marketplaces/spacedock-edge/.claude-plugin/marketplace.json`
+     - `$CODEX_HOME/plugins/cache/spacedock-edge/spacedock/0.29.0-pre1/.codex-plugin/plugin.json` (`"skills": "./skills/"`)
+     - `$CODEX_HOME/plugins/cache/spacedock-edge/spacedock/0.29.0-pre1/skills/{ensign,first-officer,...}/SKILL.md`
+     - `$CODEX_HOME/skills/` contained only `.system/` (created by Codex itself, never written by `spacedock install`).
+   - **`codex debug prompt-input "hello"` after install:**
+     - `### Skill roots` included `r3 = /private/tmp/codex-install-places-spacedock-skills-repro/codex_home/plugins/cache/spacedock-edge/spacedock/0.29.0-pre1/skills`.
+     - `### Available skills` listed `spacedock:ensign (file: r3/ensign/SKILL.md)` and `spacedock:first-officer (file: r3/first-officer/SKILL.md)`.
+   - Side observation (out of scope): full git clones in `$CODEX_HOME/plugins/cache` totaled 88 MiB (53 MiB in `spacedock/0.29.0-pre1/.git`, 20 MiB in `compass/3.5.0`).
+3. **Broken-state probes against `/tmp/sd-main/spacedock doctor --host codex` and `codex debug prompt-input`:**
+   - **Removed `skills/` (manifest intact):** `doctor` printed `OK` and exited `0`; `prompt-input` had `spacedock:ensign: False`.
+   - **Removed `skills/ensign/SKILL.md` only:** `doctor` printed `OK` and exited `0`; `prompt-input` had `spacedock:ensign: False`, `spacedock:first-officer: True`.
+   - **Emptied `$CODEX_HOME/plugins/` (keeping `config.toml` `[plugins."spacedock@spacedock-edge"] enabled = true`):** `codex plugin list --json` returned `{"installed":[]}`; `doctor` printed `no installed Spacedock plugin found...` + `No problems found.` and exited `0`; `prompt-input` had `spacedock:ensign: False`.
+   - **Set `enabled = false` in `config.toml`:** `codex plugin list` printed `installed, disabled`; `doctor` printed `OK` and exited `0`; `prompt-input` had `spacedock:ensign: False`.
+   - **Set `-c features.plugins=false`:** `codex plugin list --json` returned `{"installed":[]}`; `prompt-input` had `spacedock:ensign: False`.
+   - **Removed `"skills"` key from `.codex-plugin/plugin.json`:** `prompt-input` still loaded `spacedock:ensign: True` (Codex defaults to `./skills/`).
+4. **Residual risk:** The field host's exact Codex version and `CODEX_HOME` environment were not captured in the field report. If a host runs a Codex version whose `plugin add` does not populate `$CODEX_HOME/plugins/cache/<mkt>/spacedock/<ver>/skills/`, this fix guarantees both `spacedock install --host codex` and `spacedock doctor --host codex` fail loudly naming the missing path instead of silently exiting `0`.
 
 ## Out of scope
 
-The Paseo assignment's skill path (companion task); other hosts.
+The Paseo assignment's skill path (companion task); other hosts (`claude`, `pi`); shrinking Codex's remote git-clone cache size.
 
 ## Expected surface and tolerance
 
-Estimate net LOC change: {ideation}, across {M} files.
+Estimate net LOC change: +289, across 6 files.
+
+- Insertions: ~298; deletions: ~9 (net +289).
+- Tolerance: ±70 net LOC (+219 to +359), ±2 files (4 to 8 files).
+- Expected files:
+  - `internal/cli/codex_skills.go` (new): ~+95 / -0 — Codex skill-file, `config.toml` recording, and enablement readiness helpers.
+  - `internal/cli/init.go`: ~+25 / -3 — wire `checkCodexSkillReadiness` into `runDoctorChecked` and enforce post-install `requireInstalled` on `install --host codex`.
+  - `internal/cli/frontdoor_test.go`: ~+8 / -1 — add `skills/{ensign,first-officer}/SKILL.md` to `writeVersionedManifest` so existing healthy-plugin unit fixtures remain healthy.
+  - `internal/cli/init_test.go`: ~+25 / -2 — update `not-installed`/`not-installed-edge` fixtures to populate `manifestAfterInstall`, add `install-leaves-no-plugin` failure test.
+  - `internal/cli/codex_skills_test.go` (new): ~+90 / -0 — deterministic unit/fixture tests for AC-2 (missing skill file, recorded in `config.toml` with empty `plugins/`, recorded in inventory with missing cache, disabled plugin, clean unconfigured host).
+  - `internal/cli/install_behavior_codex_test.go`: ~+55 / -3 — add `ensign`/`first-officer` skills to `buildCodexMarketplaceAtVersion` and add AC-1 fresh-`CODEX_HOME` `runInit` + `codex debug prompt-input` E2E test with falsifier assertion.
+- Declared observable semantic changes:
+  - **CLI exit code & stderr (`spacedock doctor --host codex`):** Now exits `1` (was `0`) and prints a `MISSING:` or `DISABLED:` diagnostic naming the missing path or `config.toml` when the Codex Spacedock plugin is recorded/resolved but Codex cannot load its core skills (`skills/ensign/SKILL.md`, `skills/first-officer/SKILL.md`, missing cache for a recorded plugin, or `enabled = false`). Unchanged (`NoPluginFound`, exit `0`) when no Spacedock plugin is recorded at all, and unchanged for `--plugin-manifest`.
+  - **CLI exit code & stderr (`spacedock install --host codex`, without `--check`):** Now exits `1` (was `0`) and prints `MISSING:` naming the expected cache path if `ops.Install` completes without leaving a resolvable, enabled plugin with loadable skills on disk.
+  - **Command grammar / stored formats / authority:** Unchanged.
 
 ## Acceptance criteria
 
 Each AC names a property of the finished entity, not a stage action, and how it is verified.
 
 **AC-1 - On a clean Codex home, `spacedock install --host codex` leaves the Spacedock skills where Codex loads them.**
-Verified by: an install E2E on a fresh `CODEX_HOME`: a Codex session lists the `spacedock:ensign` skill afterwards. Falsifier: the field host's state (empty `plugins`, no skills) fails it.
+Verified by: an offline hermetic E2E in `internal/cli/install_behavior_codex_test.go` running `runInit` (`--host codex`) against a local marketplace on a fresh isolated `CODEX_HOME`, then running `codex debug prompt-input "probe"` and asserting `spacedock:ensign:` and `spacedock:first-officer:` appear in Codex's model-visible skill list (plus a unit test in `internal/cli/init_test.go` proving `install --host codex` exits non-zero if `ops.Install` leaves no plugin/skills on disk). Falsifier: the field host's state (emptying `$CODEX_HOME/plugins`, no skills) fails both `codex debug prompt-input` and `spacedock doctor --host codex`.
 
 **AC-2 - `spacedock doctor` fails when Codex cannot load the Spacedock skills.**
-Verified by: a doctor fixture with the plugin recorded but its skill files absent: doctor exits non-zero and names the missing path.
+Verified by: deterministic fixtures in `internal/cli/codex_skills_test.go` driving `runDoctor` (`--host codex`) across isolated `CODEX_HOME` states — (a) plugin manifest present with `skills/ensign/SKILL.md` absent, (b) plugin recorded in `$CODEX_HOME/config.toml` (or `PluginInventory`) with `$CODEX_HOME/plugins` empty, and (c) plugin installed with `enabled = false` — asserting non-zero exit (`1`) and that `stderr` names the missing path (or `config.toml` when disabled), while a genuinely unconfigured `CODEX_HOME` preserves non-fatal `NoPluginFound` (exit `0`).
 
 ## Test plan
 
-{Ideation fills this in.}
+- **Existing primary proof owners:**
+  - `internal/cli/install_behavior_codex_test.go` (`TestCodexPluginInstallIsHostNative`) already drives `execHost{}.Install("codex", ...)` on an isolated `CODEX_HOME` with a local marketplace, and `internal/cli/codex_plugin_dir_test.go` (`TestInstallCodexLocalPluginDirLeavesOnePromptInputProvider`) already proves the offline `codex debug prompt-input "probe"` oracle pattern (zero auth, ~1s). Neither currently tests `runInit --host codex` end-to-end for `spacedock:ensign` loading, nor doctor's failure on missing/disabled skills.
+- **AC-1 checks (hermetic local-CLI E2E + deterministic unit):**
+  1. `TestCodexInstallMakesSpacedockSkillsLoadable` (`internal/cli/install_behavior_codex_test.go`, local `codex` CLI, skips if `codex` absent on `PATH`, ~2s, offline): sets isolated `CODEX_HOME` (`t.Setenv("CODEX_HOME", ...)`), runs `runInit` with `--host codex` against a local marketplace containing `.codex-plugin/plugin.json` + `skills/{ensign,first-officer}/SKILL.md`, asserts exit `0`, runs `codex debug prompt-input "probe"` and asserts `spacedock:ensign:` and `spacedock:first-officer:` are listed. Then empties `$CODEX_HOME/plugins` (the field-host state) and asserts both `codex debug prompt-input` omits `spacedock:ensign:` and `runDoctor` (`--host codex`) exits non-zero naming `$CODEX_HOME/plugins/cache/spacedock/spacedock`.
+     - *Falsifying edit:* Removing `skills/ensign/SKILL.md` from the local marketplace fixture (or skipping `plugin add` in `codexInstallArgvSequence`) makes both `runInit` and the `prompt-input` assertion fail.
+  2. `TestInitCodexInstallReadiness/install-leaves-no-plugin` (`internal/cli/init_test.go`, deterministic unit, <10ms): sets isolated `CODEX_HOME`, runs `runInit` (`--host codex`) with `&fakeHost{}` (install returns nil, `ResolveManifest` still returns `""`), asserts exit `1` and `stderr` names `$CODEX_HOME/plugins/cache/...`.
+     - *Falsifying edit:* Changing `runDoctorChecked`'s `requireInstalled` argument back to `false` in `runInitWithProgress` causes exit `0` and fails the test.
+- **AC-2 checks (deterministic unit/fixture tests in `internal/cli/codex_skills_test.go`, <20ms, zero network, isolated `CODEX_HOME`):**
+  1. `missing-ensign-skill`: `fakeHost` returns a compatible manifest whose `skills/ensign/SKILL.md` is absent; asserts `runDoctor --host codex` exits `1` and `stderr` contains the exact missing `skills/ensign/SKILL.md` path.
+     - *Falsifying edit:* Dropping `checkCodexSkillFiles` from `checkCodexSkillReadiness` causes `runDoctor` to exit `0` with `OK` and fails the test.
+  2. `recorded-in-config-empty-plugins`: `$CODEX_HOME/config.toml` contains `[plugins."spacedock@spacedock"]\nenabled = true` while `$CODEX_HOME/plugins/` is empty and `fakeHost.manifest == ""`; asserts `runDoctor --host codex` exits `1` and `stderr` names `$CODEX_HOME/plugins/cache/spacedock/spacedock`.
+     - *Falsifying edit:* Dropping `codexRecordedPluginInConfig` causes `runDoctor` to exit `0` (`NoPluginFound`) and fails the test.
+  3. `recorded-in-inventory-missing-cache`: `fakeHost.manifest == ""` while `fakeHost.inventory` reports `spacedock@spacedock` `Installed: true`; asserts `runDoctor --host codex` exits `1` and `stderr` names `$CODEX_HOME/plugins/cache/spacedock/spacedock`.
+     - *Falsifying edit:* Dropping the `inventory` check on the `resolved == ""` branch causes `runDoctor` to exit `0` and fails the test.
+  4. `installed-but-disabled`: compatible manifest + skills present, `fakeHost.inventory` reports `spacedock@spacedock` `Installed: true, Enabled: false`; asserts `runDoctor --host codex` exits `1` and `stderr` names `spacedock@spacedock` and `config.toml`.
+     - *Falsifying edit:* Dropping the `!entry.Enabled` check causes `runDoctor` to exit `0` with `OK` and fails the test.
+  5. `unconfigured-codex-home`: empty `CODEX_HOME` (no `config.toml`, empty `inventory`, `manifest == ""`); asserts `runDoctor --host codex` exits `0` with `NoPluginFound` (guards against breaking clean-machine `doctor`).
+     - *Falsifying edit:* Unconditionally failing `NoPluginFound` in standalone `doctor` causes exit `1` and fails the test.
+- **Regression suite:** `go test ./...`, `go test ./... -race`, `gofmt -w ./cmd ./internal`. Every new test sets `t.Setenv("CODEX_HOME", t.TempDir())` so operator `~/.codex` is never read.
+- **Estimated cost/complexity:** Low — pure Go stdlib + existing hermetic `codex debug prompt-input` harness; no live LLM calls or manual validation needed.
 
 ### Feedback Cycles
+
+## Stage Report: ideation
+
+- DONE: A reproduction on a fresh throwaway CODEX_HOME under /tmp (never the user's ~/.codex): what `spacedock install --host codex` writes, where the installed Codex version loads plugin skills from, and what `spacedock doctor` checks; recorded with exact paths.
+  Exercised `/tmp/sd-main/spacedock install --host codex --verbose`, `spacedock doctor --host codex`, and `codex debug prompt-input` (`codex-cli 0.173.0`) under `/tmp/codex-install-places-spacedock-skills-repro/{home,codex_home}` (deleted afterwards); recorded exact `$CODEX_HOME/config.toml`, `.tmp/marketplaces/`, and `plugins/cache/spacedock-edge/spacedock/0.29.0-pre1/skills/` paths and all 6 probe outcomes in `## Risk evidence`.
+- DONE: The cause of the gap between install/doctor and what Codex loads, with the proposed fix and its before/after behaviour.
+  Documented in `## Problem` and `## Proposed approach`: `resolveCodexManifest` / `runDoctorWithProgress` check only `.codex-plugin/plugin.json` version compatibility (missing skill files, `enabled = false`, and recorded-plugin/empty-cache all exit `0`), and `runInitWithProgress` exits `0` on post-install `NoPluginFound`; proposed `checkCodexSkillReadiness` + post-install `requireInstalled` guard with a full before/after table and mechanism justifications.
+- DONE: A test plan for AC-1 and AC-2 with falsifying edits, and a net LOC estimate.
+  Recorded `Estimate net LOC change: +289, across 6 files.` (+298 insertions, -9 deletions, ±70 net LOC / ±2 files tolerance) in `## Expected surface and tolerance`, and named primary proof owners plus per-check falsifying edits for AC-1 (`codex debug prompt-input` E2E + post-install unit) and AC-2 (5 deterministic doctor fixtures) in `## Test plan`.
+
+### Summary
+
+Reproduced `spacedock install --host codex`, `spacedock doctor --host codex`, and `codex debug prompt-input` on a clean throwaway `CODEX_HOME` under `/tmp` (deleted after probing) without touching `~/.codex`, code, or Go builds. Proved that `codex-cli 0.173.0` natively loads namespaced `spacedock:*` skills from `$CODEX_HOME/plugins/cache/<marketplace>/spacedock/<version>/skills/`, and identified the exact verification gaps that let `doctor` and `install` report exit `0` when skills are missing, the plugin is disabled, or the plugin cache is empty. Updated the entity spec with the spike evidence, minimal fix, before/after behavior, expected surface (+289 net LOC across 6 files), and falsifiable AC-1/AC-2 test plan.
