@@ -41,26 +41,21 @@ func validWorkerSuffix(s string) bool {
 	return s == "" || s == "-retry" || (strings.HasPrefix(s, "-cycle") && isAllDigits(s[6:])) || (strings.HasPrefix(s, "-") && isAllDigits(s[1:]))
 }
 
-// resolveWorker enumerates both generations before interpreting suffixes. A
-// collision, including two possible stage boundaries, never acquires ownership.
+// resolveWorker matches name against every entity's semantic {slug}-{stage}
+// name plus a valid retry/cycle suffix. A collision, including two possible
+// stage boundaries, never acquires ownership.
 func resolveWorker(name string, stages []string, records ...map[string]entityRecord) decomposeResult {
 	matches := map[decomposeResult]bool{}
 	for _, records := range records {
-		for slug, rec := range records {
+		for slug := range records {
 			for _, stage := range stages {
-				semantic, _ := semanticName(slug, stage)
-				candidates := []string{semantic, "spacedock-ensign-" + slug + "-" + stage}
-				for _, style := range []string{"sd-b32", "sequential", "slug"} {
-					candidates = append(candidates, capWorkerName("spacedock-ensign", slug, stage, rec.id, style))
+				base, err := semanticName(slug, stage)
+				if err != nil || !strings.HasPrefix(name, base) {
+					continue
 				}
-				for _, base := range candidates {
-					if base == "" || !strings.HasPrefix(name, base) {
-						continue
-					}
-					suffix := strings.TrimPrefix(name, base)
-					if validWorkerSuffix(suffix) {
-						matches[decomposeResult{slug: slug, stage: stage, cycle: strings.TrimPrefix(suffix, "-"), ok: true}] = true
-					}
+				suffix := strings.TrimPrefix(name, base)
+				if validWorkerSuffix(suffix) {
+					matches[decomposeResult{slug: slug, stage: stage, cycle: strings.TrimPrefix(suffix, "-"), ok: true}] = true
 				}
 			}
 		}

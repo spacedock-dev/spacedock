@@ -91,12 +91,7 @@ func runStamp(opts buildOptions, fields map[string]json.RawMessage, stderr io.Wr
 	}
 	stageMeta := stages[stageIdx]
 
-	subagentType := "spacedock:ensign"
-	if agent, ok := stageMeta.Agent(); ok {
-		subagentType = agent
-	}
-	workerKey := strings.ReplaceAll(subagentType, ":", "-")
-	worktreeRel := filepath.Join(".worktrees", workerKey+"-"+slug)
+	worktreeRel := filepath.Join(".worktrees", slug)
 
 	if _, err := validateWorkerName(workflowDir, entityPath, stage); err != nil {
 		return stampError(stderr, 1, "%v", err)

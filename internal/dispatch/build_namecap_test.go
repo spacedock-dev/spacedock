@@ -118,16 +118,16 @@ func TestBuildNameCapSDB32LongSlug(t *testing.T) {
 	if !namePattern.MatchString(name) {
 		t.Errorf("name %q does not match namePattern %s", name, namePattern.String())
 	}
-	// The capped name carries the id-prefix in place of the slug, keeping the
-	// worker-key prefix and -{stage} suffix verbatim.
+	// The capped name keeps a readable slug head, a slug digest and the
+	// -{stage} suffix.
 	if !strings.HasPrefix(name, "dispatch-") {
-		t.Errorf("name %q lost worker-key prefix", name)
+		t.Errorf("name %q lost its slug head", name)
 	}
 	if !strings.HasSuffix(name, "-backlog") {
 		t.Errorf("name %q lost -{stage} suffix", name)
 	}
 	if !strings.Contains(name, "-fd1186d1-") {
-		t.Errorf("name %q does not embed the id-prefix %q", name, idAlpha[:sdB32NameIDPrefixLen])
+		t.Errorf("name %q does not embed the slug digest fd1186d1", name)
 	}
 }
 

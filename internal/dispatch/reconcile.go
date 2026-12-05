@@ -389,71 +389,13 @@ func readStageNames(workflowDir string) []string {
 	return out
 }
 
-// decomposeResult is what decompose returns: the entity slug, the stage suffix
-// (or "" when unknown), and the cycle suffix (e.g. "cycle2", or "" for cycle 1).
+// decomposeResult is what resolveWorker returns: the entity slug, the stage,
+// and the cycle suffix (e.g. "cycle2", or "" for cycle 1).
 type decomposeResult struct {
 	slug  string
 	stage string
 	cycle string
 	ok    bool
-}
-
-// decompose parses an ensign member name into its (slug, stage, cycle) parts.
-// The input shape is `{workerKey}-{slug}-{stage}` where workerKey is
-// "spacedock-ensign" by convention; an optional trailing `-cycleN` or `-N` rides
-// after the stage. stageNames is the workflow's stage set (canonicalStages
-// suffices when the workflow uses standard stages).
-//
-// Order of operations:
-//  1. strip the worker key prefix; ok=false if absent.
-//  2. peel an optional trailing -cycleN or -N from the tail.
-//  3. peel the longest matching stage from the new tail.
-//  4. what remains is the slug.
-//
-// An empty slug, missing worker prefix, or unrecognized stage all yield ok=false.
-func decompose(name string, stageNames []string) decomposeResult {
-	const workerKey = "spacedock-ensign-"
-	if !strings.HasPrefix(name, workerKey) {
-		return decomposeResult{ok: false}
-	}
-	rest := strings.TrimPrefix(name, workerKey)
-	if rest == "" {
-		return decomposeResult{ok: false}
-	}
-
-	cycle := ""
-	if i := strings.LastIndex(rest, "-"); i >= 0 {
-		tail := rest[i+1:]
-		if strings.HasPrefix(tail, "cycle") {
-			n := strings.TrimPrefix(tail, "cycle")
-			if n != "" && isAllDigits(n) {
-				cycle = tail
-				rest = rest[:i]
-			}
-		} else if isAllDigits(tail) && tail != "" {
-			cycle = tail
-			rest = rest[:i]
-		}
-	}
-
-	// Strip the longest matching stage from the tail. stageNames is sorted
-	// longest-first so the first match wins.
-	stage := ""
-	for _, s := range stageNames {
-		suffix := "-" + s
-		if strings.HasSuffix(rest, suffix) {
-			stage = s
-			rest = strings.TrimSuffix(rest, suffix)
-			break
-		}
-	}
-	if stage == "" {
-		return decomposeResult{ok: false}
-	}
-	if rest == "" {
-		return decomposeResult{ok: false}
-	}
-	return decomposeResult{slug: rest, stage: stage, cycle: cycle, ok: true}
 }
 
 // isAllDigits reports whether s is non-empty and contains only ASCII digits.
@@ -467,42 +409,6 @@ func isAllDigits(s string) bool {
 		}
 	}
 	return true
-}
-
-// resolveSlugToken maps a decomposed name token to its entity slug. For an
-// uncapped name the token IS the slug, so an exact match against the active or
-// archived maps wins immediately (the common case). For a capped sd-b32 name the
-// token is a fixed-length id-prefix; when no slug matches exactly, the token is
-// resolved by HasPrefix against the active+archived id set — the same resolution
-// `status --resolve prefix:` performs. A unique id-prefix match yields the real
-// slug; an ambiguous (≥2) or absent match leaves the token unresolved (ok=false),
-// the conservative outcome that avoids a false Class-A against a live sibling.
-func resolveSlugToken(token string, active, archived map[string]entityRecord) (string, bool) {
-	if _, ok := active[token]; ok {
-		return token, true
-	}
-	if _, ok := archived[token]; ok {
-		return token, true
-	}
-	// id-prefix resolution: the token must be a non-trivial prefix of exactly one
-	// stored id. sdB32MinPrefix guards against a too-short token matching many ids.
-	if len(token) < status.SDB32MinPrefix {
-		return "", false
-	}
-	matched := ""
-	count := 0
-	for _, m := range []map[string]entityRecord{active, archived} {
-		for slug, rec := range m {
-			if rec.id != "" && strings.HasPrefix(rec.id, token) {
-				matched = slug
-				count++
-			}
-		}
-	}
-	if count != 1 {
-		return "", false
-	}
-	return matched, true
 }
 
 // classA flags ensigns whose entity is archived OR whose entity status is

@@ -113,15 +113,13 @@ func mustSpacedock(t *testing.T, dir string, args ...string) string {
 	return out.String()
 }
 
-const gateCeremonyWorkerKey = "spacedock-ensign"
-
 // runBeforeCeremonyCommands drives the exact 10 binary/git commands transcribed
 // from the `## Problem` transcript baseline (the incidental retitle `--set` and
 // the five host-side calls are excluded — see the entity's AC-1).
 func runBeforeCeremonyCommands(t *testing.T, hostClone, workflowDir, entityPath, checklistFile string) string {
 	t.Helper()
 	slug := status.EntitySlug(entityPath)
-	worktreeRel := ".worktrees/" + gateCeremonyWorkerKey + "-" + slug
+	worktreeRel := ".worktrees/" + slug
 
 	mustSpacedock(t, hostClone, "gate", "record", slug, "--decision", "approve", "--actor", "person:captain", "--workflow-dir", workflowDir)         // 1. gate record
 	mustSpacedock(t, hostClone, "state", "commit", slug, "--workflow-dir", workflowDir)                                                              // 2. state commit
@@ -131,7 +129,7 @@ func runBeforeCeremonyCommands(t *testing.T, hostClone, workflowDir, entityPath,
 	mustSpacedock(t, hostClone, "status", "--workflow-dir", workflowDir, "--set", slug, "status=implementation", "worktree="+worktreeRel, "started") // 6. status --set (worktree stamp)
 	mustSpacedock(t, hostClone, "state", "commit", slug, "--workflow-dir", workflowDir)                                                              // 7. state commit
 	git(t, filepath.Join(workflowDir, ".spacedock-state"), "status", "--porcelain")                                                                  // 8. git status
-	git(t, hostClone, "worktree", "add", "-b", gateCeremonyWorkerKey+"/"+slug, filepath.Join(hostClone, worktreeRel))                                // 9. git worktree add
+	git(t, hostClone, "worktree", "add", "-b", slug, filepath.Join(hostClone, worktreeRel))                                                          // 9. git worktree add
 	return mustSpacedock(t, hostClone, "dispatch", "build", "--host", "claude",                                                                      // 10. dispatch build
 		"--workflow-dir", workflowDir, "--entity-path", entityPath, "--stage", "implementation", "--checklist-file", checklistFile)
 }
@@ -165,7 +163,7 @@ func assertGateCeremonyEndState(t *testing.T, label, hostClone, workflowDir, ent
 	if fields["started"] == "" {
 		t.Errorf("%s: started was not stamped", label)
 	}
-	wantWorktree := ".worktrees/" + gateCeremonyWorkerKey + "-" + slug
+	wantWorktree := ".worktrees/" + slug
 	if fields["worktree"] != wantWorktree {
 		t.Errorf("%s: worktree = %q, want %q", label, fields["worktree"], wantWorktree)
 	}
@@ -198,12 +196,11 @@ func assertGateCeremonyEndState(t *testing.T, label, hostClone, workflowDir, ent
 	if info, err := os.Stat(worktreePath); err != nil || !info.IsDir() {
 		t.Fatalf("%s: worktree missing at %s: %v", label, worktreePath, err)
 	}
-	wantBranch := slug
-	if label == "before" {
-		wantBranch = gateCeremonyWorkerKey + "/" + slug
+	if branch := strings.TrimSpace(git(t, worktreePath, "rev-parse", "--abbrev-ref", "HEAD")); branch != slug {
+		t.Errorf("%s: worktree branch = %q, want %s", label, branch, slug)
 	}
-	if branch := strings.TrimSpace(git(t, worktreePath, "rev-parse", "--abbrev-ref", "HEAD")); branch != wantBranch {
-		t.Errorf("%s: worktree branch = %q, want %s", label, branch, wantBranch)
+	if _, err := os.Stat(filepath.Join(hostClone, ".worktrees", "spacedock-ensign-"+slug)); !os.IsNotExist(err) {
+		t.Errorf("%s: retired .worktrees/spacedock-ensign-%s exists (stat err=%v)", label, slug, err)
 	}
 
 	if !strings.Contains(envelope, `"schema_version"`) {

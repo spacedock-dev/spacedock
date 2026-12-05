@@ -112,9 +112,8 @@ When the workflow is split-root (README declares `state:` checkout, e.g. `state:
 
 ## Worker Resolution
 
-Split worker identity into:
 - `dispatch_agent_id` — the spawn call's agent-type parameter. Default `spacedock:ensign`; a stage's `agent: {name}` overrides.
-- `worker_key` — filesystem-safe stem for worktree paths (`.worktrees/{worker_key}-{slug}`) and branches (`{worker_key}/{slug}`). Replace `:` with `-` (`spacedock:ensign` → `spacedock-ensign`); a bare name without a namespace equals `dispatch_agent_id`.
+- Worktree stages create `.worktrees/{slug}` on branch `{slug}` via `dispatch build --stamp`. A task whose frontmatter already records a `worktree:` path keeps that path and its registered branch.
 
 ## Dispatch Adapter
 

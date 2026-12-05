@@ -48,7 +48,7 @@ stages:
 	cfgPath := filepath.Join(home, ".claude", "teams", teamName, "config.json")
 	writeFile(t, cfgPath, teamConfigJSON(teamName, []claudeteam.ReconcileMember{
 		{Name: "team-lead", AgentType: "team-lead", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-ghost-implementation",
+		{Name: "ghost-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
 	}))
 

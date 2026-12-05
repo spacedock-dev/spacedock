@@ -149,19 +149,19 @@ stages:
 	cfgPath := filepath.Join(home, ".claude", "teams", teamName, "config.json")
 	writeFile(t, cfgPath, teamConfigJSON(teamName, []claudeteam.ReconcileMember{
 		{Name: "team-lead", AgentType: "team-lead", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-alive-implementation",
+		{Name: "alive-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-release-notes-local-summary-implementation",
+		{Name: "release-notes-local-summary-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-terminal-not-yet-archived-implementation",
+		{Name: "terminal-not-yet-archived-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-cohort-ideation",
+		{Name: "cohort-ideation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-cohort-ideation-cycle2",
+		{Name: "cohort-ideation-cycle2",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-pr-merged-implementation",
+		{Name: "pr-merged-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
-		{Name: "spacedock-ensign-yaml-parser-migration-implementation",
+		{Name: "yaml-parser-migration-implementation",
 			AgentType: "spacedock:ensign", Model: "claude-opus-4-7"},
 	}))
 
@@ -279,7 +279,7 @@ func TestReconcileFiveClasses(t *testing.T) {
 			len(asByName), formatDrift(byClassAll[classLingering]))
 	}
 	// Archived-branch lingering entry — Reason must mention "archived".
-	aArchived, ok := asByName["spacedock-ensign-release-notes-local-summary-implementation"]
+	aArchived, ok := asByName["release-notes-local-summary-implementation"]
 	if !ok {
 		t.Errorf("missing A entry for archived release-notes-local-summary; got names: %v",
 			keysOfDriftMap(asByName))
@@ -294,7 +294,7 @@ func TestReconcileFiveClasses(t *testing.T) {
 	// Active-status=done branch lingering entry (L1-M1) — Reason must mention
 	// "status=done" (distinct token from "archived" so an injected regression
 	// that disables the active-status=done emit block is caught here).
-	aActiveDone, ok := asByName["spacedock-ensign-terminal-not-yet-archived-implementation"]
+	aActiveDone, ok := asByName["terminal-not-yet-archived-implementation"]
 	if !ok {
 		t.Errorf("missing lingering entry for active terminal-not-yet-archived; got names: %v",
 			keysOfDriftMap(asByName))
@@ -321,10 +321,10 @@ func TestReconcileFiveClasses(t *testing.T) {
 			t.Errorf("superseded {slug=%q stage=%q}, want {cohort ideation}", b.Slug, b.Stage)
 		}
 		// The loser is the unsuffixed (=cycle 1) name; the winner is cycle2.
-		if b.Name != "spacedock-ensign-cohort-ideation" {
-			t.Errorf("superseded.name=%q, want spacedock-ensign-cohort-ideation (loser)", b.Name)
+		if b.Name != "cohort-ideation" {
+			t.Errorf("superseded.name=%q, want cohort-ideation (loser)", b.Name)
 		}
-		if !strings.Contains(b.Reason, "spacedock-ensign-cohort-ideation-cycle2") {
+		if !strings.Contains(b.Reason, "cohort-ideation-cycle2") {
 			t.Errorf("superseded.reason=%q, want winner cycle2 named", b.Reason)
 		}
 	}
@@ -402,7 +402,7 @@ func TestReconcileFlipReclassifies(t *testing.T) {
 	// Before flip: alive is not in any drift class.
 	before := f.run()
 	for _, d := range before.Drift {
-		if d.Name == "spacedock-ensign-alive-implementation" {
+		if d.Name == "alive-implementation" {
 			t.Fatalf("alive ensign should be clean before flip; got %+v", d)
 		}
 	}
@@ -419,7 +419,7 @@ func TestReconcileFlipReclassifies(t *testing.T) {
 	after := f.run()
 	foundA := 0
 	for _, d := range after.Drift {
-		if d.Class == classLingering && d.Name == "spacedock-ensign-alive-implementation" {
+		if d.Class == classLingering && d.Name == "alive-implementation" {
 			foundA++
 		}
 	}
@@ -693,4 +693,29 @@ func keysOfDriftMap(m map[string]driftItem) []string {
 func formatDrift(drift []driftItem) string {
 	b, _ := json.MarshalIndent(drift, "", "  ")
 	return string(b)
+}
+
+// TestParseIncludeRoundTrip checks the --include flag parser accepts the empty
+// default (= all classes) and a comma-separated subset, and rejects an unknown
+// class.
+func TestParseIncludeRoundTrip(t *testing.T) {
+	got, err := parseInclude("")
+	if err != nil {
+		t.Fatalf("empty include: %v", err)
+	}
+	for _, c := range driftClasses {
+		if !got[c] {
+			t.Errorf("empty include should enable %s", c)
+		}
+	}
+	subset, err := parseInclude(classLingering + "," + classSuperseded)
+	if err != nil {
+		t.Fatalf("%s,%s include: %v", classLingering, classSuperseded, err)
+	}
+	if !subset[classLingering] || !subset[classSuperseded] || subset[classUnadvancedPR] || subset[classStaleBranch] || subset[classLocalMainDrift] {
+		t.Errorf("%s,%s include wrong: %#v", classLingering, classSuperseded, subset)
+	}
+	if _, err := parseInclude("Z"); err == nil {
+		t.Errorf("Z include should error")
+	}
 }
