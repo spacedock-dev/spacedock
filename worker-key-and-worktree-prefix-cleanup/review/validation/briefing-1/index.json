@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:pg0rzafy5htxakrp2wve9fve:validation:attempt-1:revision-1",
+  "question": "Approve the validation for delivery (PR), or send it back?",
+  "artifacts": [
+    {
+      "id": "artifact:pg0rzafy5htxakrp2wve9fve:validation:attempt-1:revision-1:item-1",
+      "uri": "git-root://state/f3e95100041d64f11fe222903d949bf84a7f1def/worker-key-and-worktree-prefix-cleanup.md",
+      "rev": "sha256:9383360661c8d8c7ddd7a4b2f8e61aa09d56041d4432284ad1902bc301ae4491",
+      "mediaType": "text/markdown",
+      "summary": "Approve. Validator: PASSED conditional on a clean -race rerun; AC-1..3 reproduced red on base and green at eadccd320 with one falsifier each; net -284 across 19 files. Race: the validator's full-repo run stopped for disk; substituted by FO runs on the three touched packages (dispatch, cli, ensigncycle), all clean. Fable 5.2 review of the validation (night/2026-12-04-worker-key-validation-fable.md, uncommitted local copy): PASSED, no Material; Polish: no test for a non-default agent: worktree stem, one legacy-name case that passes on base, stale comments. Merge condition: all host live lanes green on the PR."
+    }
+  ]
+}

@@ -56,6 +56,28 @@ gates:
               application:
                 target-stage: implementation
                 state: consumed
+        - id: gate:pg0rzafy5htxakrp2wve9fve:validation
+          stage: validation
+          attempts:
+            - id: gate-attempt:pg0rzafy5htxakrp2wve9fve-validation-1
+              briefing:
+                id: briefing:pg0rzafy5htxakrp2wve9fve:validation:attempt-1:revision-1
+                digest: sha256:f04056b3d22c77a4e34f89bc3b9f6456f298802ac85f917c62589d728eabf0a5
+                room-ref: '@review/validation/briefing-1'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:pg0rzafy5htxakrp2wve9fve:validation:1
+                briefing: briefing:pg0rzafy5htxakrp2wve9fve:validation:attempt-1:revision-1
+                by: agent:first-officer
+                at: "2026-12-05T07:18:02.201456Z"
+                decision: approve
+                reason: 'Approve validation under the conn after the Fable 5.2 review (PASSED, no Material). The validator''s full-repo -race condition is not literally met: substituted by clean -race runs on the three touched packages at eadccd320 (dispatch, cli, ensigncycle); the validation checklist item stays FAILED as recorded. Polish findings go to PR follow-ups. Delivery needs all host live lanes green on the PR.'
+                conn:
+                    quote: you have the conn for the tasks toward 0.29pre1 (paseo related, worker_key, codex install), when fable-5.2 review the validation
+                    source: CL, direct chat with the first officer, 2026-12-04
+              application:
+                target-stage: done
+                state: pending
 ---
 
 Worktrees are named after their task, the way workers already are, so `.worktrees/` reads as a list of tasks and no code or skill text carries the retired `worker_key` concept.
