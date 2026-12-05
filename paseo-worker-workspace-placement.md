@@ -54,6 +54,21 @@ gates:
                 reason: |-
                     Revise ideation for briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-1:revision-1 (sha256:54c20c0db166b770c764a3f696c802a3008d88fb0ff8285b5a6dfe8bcbd83716). CL: "if we are in sandbox, we launch without specified paseo worktree. make them background agents by default." and "i still want the dispatched work to be in their own paseo workspace, but just not with the worktree specified."
                     Via: CL, direct chat with the first officer, 2026-12-04.
+            - id: gate-attempt:34b39nrn6nwayradk3c50c8n-ideation-2
+              briefing:
+                id: briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-2:revision-1
+                digest: sha256:71901a936567484570f5b0bbdf94fa7222827e2967b287633d7f39e0823345c7
+                room-ref: '@review/ideation/briefing-2'
+              resolution:
+                type: Resolution
+                id: resolution:spacedock:34b39nrn6nwayradk3c50c8n:ideation:2
+                briefing: briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-2:revision-1
+                by: person:captain
+                at: "2026-12-05T03:31:21.188162Z"
+                decision: revise
+                reason: |-
+                    Revise ideation for briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-2:revision-1 (sha256:71901a936567484570f5b0bbdf94fa7222827e2967b287633d7f39e0823345c7). CL: "Each worker gets its own hidden workspace at the repo root => no, each worker gets their hidden workspace keyed by the task slug. for those without worktree, use the launcher's workspace."
+                    Via: CL, direct chat with the first officer, 2026-12-04.
 ---
 
 A first officer that dispatches through Paseo gives every dispatched worker its own dedicated hidden (`--background`) Paseo workspace rooted at the canonical repository root, runs the worker as a background agent by default, names any assigned worktree in the dispatch assignment, reconciles workers by `spacedock.worker` / `spacedock.epoch` labels rather than `Cwd`, and archives both the worker and its dedicated workspace on closeout. Two first officers working in the same repository never place workers in each other's workspaces or in their own workspace.

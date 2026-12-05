@@ -1,0 +1,15 @@
+{
+  "type": "Briefing",
+  "version": "1",
+  "id": "briefing:34b39nrn6nwayradk3c50c8n:ideation:attempt-2:revision-1",
+  "question": "Approve the cycle-2 ideation design for implementation?",
+  "artifacts": [
+    {
+      "id": "artifact:34b39nrn6nwayradk3c50c8n:ideation:attempt-2:revision-1:item-1",
+      "uri": "git-root://state/f3b1ff9b6589b6beccc61482d0caac049a924a24/paseo-worker-workspace-placement.md",
+      "rev": "sha256:43ac8a7a574eebd3466eaf2243f79b0f020e2795dd34d5d1b0062e293768de0c",
+      "mediaType": "text/markdown",
+      "summary": "Recommend approve. Applies CL's direction as one rule: every dispatched worker gets its own hidden workspace at the repo root (never the FO's, never matched by cwd), a background agent via MCP, the worktree named in the assignment; reconciliation by labels; closeout archives the worker and its workspace, never PASEO_WORKSPACE_ID. Spiked on Safehouse 0.5.2: duplicate background workspaces at the root are allowed; fresh agents get PASEO_AGENT_ID/WORKSPACE_ID and a working CLI; paseo run has no --background and inherits the caller's visibility (a CLI-only FO gets a hidden workspace but a visible agent). +62 net across 5 files, down from +291."
+    }
+  ]
+}
