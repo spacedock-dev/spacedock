@@ -1,11 +1,12 @@
 ---
 title: spacedock install --host codex leaves Codex able to load the Spacedock skills
 status: backlog
-source: "CL, 2026-12-04: field report from another host; install reported success and doctor reported the plugin installed, but Codex had no Spacedock skills"
+source: "CL, 2026-12-04: field report from a Pi first officer on another host; install reported success and doctor reported the plugin installed, but Codex had no Spacedock skills"
 started:
 completed:
 verdict:
 score:
+sprint: paseo-backend
 worktree:
 issue:
 pr:
@@ -17,7 +18,7 @@ After `spacedock install --host codex` reports success, a Codex session on that 
 
 ## Problem
 
-Field report (2026-12-04, another host): `spacedock install --host codex` reported success and `spacedock doctor` reported the Codex plugin installed, but `~/.codex/skills` held only `cache` and `~/.codex/plugins` was empty. Codex workers on that host had no ensign skill, and improvised their Stage Report format (companion task `paseo-assignment-names-ensign-skill-path`). Only the Pi runtime had the skills.
+Field report (2026-12-04, from a Pi first officer dispatching through Paseo on another host): `spacedock install --host codex` reported success and `spacedock doctor` reported the Codex plugin installed, but `~/.codex/skills` held only `cache` and `~/.codex/plugins` was empty. Codex workers on that host had no ensign skill, and improvised their Stage Report format (companion task `paseo-assignment-names-ensign-skill-path`). Only the Pi runtime had the skills.
 
 So install and doctor disagree with what Codex can actually load. Any worker another first officer dispatches on that host repeats the problem.
 
