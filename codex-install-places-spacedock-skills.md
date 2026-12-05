@@ -1,0 +1,54 @@
+---
+title: spacedock install --host codex leaves Codex able to load the Spacedock skills
+status: backlog
+source: "CL, 2026-12-04: field report from another host; install reported success and doctor reported the plugin installed, but Codex had no Spacedock skills"
+started:
+completed:
+verdict:
+score:
+worktree:
+issue:
+pr:
+mod-block:
+id: c1xh3pb50kjq2w2hx4155gr4
+---
+
+After `spacedock install --host codex` reports success, a Codex session on that host can load the Spacedock skills, and `spacedock doctor` fails when it cannot.
+
+## Problem
+
+Field report (2026-12-04, another host): `spacedock install --host codex` reported success and `spacedock doctor` reported the Codex plugin installed, but `~/.codex/skills` held only `cache` and `~/.codex/plugins` was empty. Codex workers on that host had no ensign skill, and improvised their Stage Report format (companion task `paseo-assignment-names-ensign-skill-path`). Only the Pi runtime had the skills.
+
+So install and doctor disagree with what Codex can actually load. Any worker another first officer dispatches on that host repeats the problem.
+
+## Proposed approach
+
+{Ideation fills this in. First reproduce on a clean Codex home: what install writes, where Codex looks for plugin skills in its current version, and what doctor checks. Then make doctor check the path Codex reads, and install place the skills there (or fail).}
+
+## Risk evidence
+
+Backlog: field report only; not reproduced on this Mac, where `~/.codex/plugins` has a `cache` entry. The host's Codex version is unknown.
+
+## Out of scope
+
+The Paseo assignment's skill path (companion task); other hosts.
+
+## Expected surface and tolerance
+
+Estimate net LOC change: {ideation}, across {M} files.
+
+## Acceptance criteria
+
+Each AC names a property of the finished entity, not a stage action, and how it is verified.
+
+**AC-1 - On a clean Codex home, `spacedock install --host codex` leaves the Spacedock skills where Codex loads them.**
+Verified by: an install E2E on a fresh `CODEX_HOME`: a Codex session lists the `spacedock:ensign` skill afterwards. Falsifier: the field host's state (empty `plugins`, no skills) fails it.
+
+**AC-2 - `spacedock doctor` fails when Codex cannot load the Spacedock skills.**
+Verified by: a doctor fixture with the plugin recorded but its skill files absent: doctor exits non-zero and names the missing path.
+
+## Test plan
+
+{Ideation fills this in.}
+
+### Feedback Cycles
