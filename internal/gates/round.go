@@ -24,7 +24,7 @@ type roundLocation struct {
 	pointer                           RoundPointer
 }
 
-func resolveRound(entityPath, spec string) (roundLocation, error) {
+func resolveRound(entityPath, workflowDir, spec string) (roundLocation, error) {
 	stage, rawCycle, ok := strings.Cut(spec, "/")
 	cycle, err := strconv.Atoi(rawCycle)
 	if !ok || !roundStageRE.MatchString(stage) || err != nil || cycle < 1 || strconv.Itoa(cycle) != rawCycle {
@@ -37,13 +37,10 @@ func resolveRound(entityPath, spec string) (roundLocation, error) {
 	if result.pointer, err = readRoundPointerData(result.entity); err != nil {
 		return result, err
 	}
-	root, _, _, _ := frontmatterNode(result.entity)
-	id := mappingValue(root, "id")
-	if id == nil || strings.TrimSpace(id.Value) == "" {
-		return result, fmt.Errorf("entity has no identity for correction round")
+	if result.entityID, err = roundIdentity(entityPath, workflowDir, result.entity); err != nil {
+		return result, err
 	}
-	result.entityID = id.Value
-	if result.pointer.ID != "" && result.pointer.ID != fmt.Sprintf("round:%s:%s:%d", id.Value, result.pointer.Stage, result.pointer.Cycle) {
+	if result.pointer.ID != "" && result.pointer.ID != fmt.Sprintf("round:%s:%s:%d", result.entityID, result.pointer.Stage, result.pointer.Cycle) {
 		return result, fmt.Errorf("review-round identity does not match the entity")
 	}
 	result.room = filepath.Join(result.reviewHome, "review", stage, fmt.Sprintf("round-%d", cycle))
@@ -61,6 +58,40 @@ func resolveRound(entityPath, spec string) (roundLocation, error) {
 	}
 	return result, nil
 }
+
+// roundIdentity names the entity in a round id. A non-blank frontmatter id wins,
+// so rounds already recorded keep their ids. A blank id is the shape the schema
+// prescribes for an id-style: slug workflow, where the slug is the identity, as
+// gate prepare already reads it (#912).
+func roundIdentity(entityPath, workflowDir string, entity []byte) (string, error) {
+	root, _, _, _ := frontmatterNode(entity)
+	if id := mappingValue(root, "id"); id != nil && strings.TrimSpace(id.Value) != "" {
+		return id.Value, nil
+	}
+	if workflowDir == "" {
+		workflowDir = nearestWorkflowDir(filepath.Dir(entityPath))
+	}
+	if workflowDir != "" && workflowIDStyle(workflowDir) == "slug" {
+		return entitySlug(entityPath), nil
+	}
+	return "", fmt.Errorf("entity has no identity for correction round")
+}
+
+func workflowIDStyle(workflowDir string) string {
+	readme, err := os.ReadFile(filepath.Join(workflowDir, "README.md"))
+	if err != nil {
+		return ""
+	}
+	workflow, _, _, err := frontmatterNode(readme)
+	if err != nil {
+		return ""
+	}
+	if style := mappingValue(workflow, "id-style"); style != nil {
+		return strings.TrimSpace(style.Value)
+	}
+	return ""
+}
+
 func loadValidateRound(entityDir, room, briefingPath, logPath string, want *Briefing) (loadedRound, error) {
 	var result loadedRound
 	var err error
@@ -89,7 +120,7 @@ func loadValidateRound(entityDir, room, briefingPath, logPath string, want *Brie
 	return result, nil
 }
 func recordRoundLockedWith(entityPath string, input RecordInput, beforePublish func(string), replace func(string, []byte) error) error {
-	location, err := resolveRound(entityPath, input.Round)
+	location, err := resolveRound(entityPath, input.WorkflowDir, input.Round)
 	if err != nil {
 		return err
 	}
@@ -161,7 +192,13 @@ func roundOpenTail(review reviewLog) string {
 	return fmt.Sprintf("it ends at the reviewer's %s Resolution %s", last.Resolution.Decision, last.ID)
 }
 func ValidateRoundFile(entityPath, spec string) (RoundSummary, error) {
-	location, err := resolveRound(entityPath, spec)
+	return ValidateRound(entityPath, "", spec)
+}
+
+// ValidateRound is ValidateRoundFile with the workflow directory named, so a
+// slug entity whose state lives outside the workflow tree resolves its identity.
+func ValidateRound(entityPath, workflowDir, spec string) (RoundSummary, error) {
+	location, err := resolveRound(entityPath, workflowDir, spec)
 	if err != nil {
 		return RoundSummary{}, err
 	}
