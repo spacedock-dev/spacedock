@@ -363,7 +363,7 @@ func newGateCommand(dir string, stdout, stderr io.Writer) *cobra.Command {
 					fmt.Fprintln(stderr, "Error:", err)
 					return exitCodeError{1}
 				}
-				summary, err := gates.ValidateRoundFile(path, input.Round)
+				summary, err := gates.ValidateRound(path, definitionDir, input.Round)
 				return printRound(summary, err, stdout, stderr)
 			}
 			if input.BriefingPath != "" {

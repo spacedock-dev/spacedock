@@ -171,6 +171,33 @@ func TestRoundPublishesFlatAndFolderThroughSharedReviewHome(t *testing.T) {
 	}
 }
 
+// #912: an id-style: slug entity leaves id blank, as the schema prescribes, and
+// its slug is the round identity. Without the slug style a blank id is refused.
+func TestRoundSlugWorkflowBlankIDUsesSlug(t *testing.T) {
+	for _, style := range []string{"slug", ""} {
+		root, entity, briefing, log, _ := advisoryRoundFixture(t)
+		readme := filepath.Join(root, "README.md")
+		if style != "" {
+			writeRoundLog(t, readme, bytes.Replace(mustReadBytes(t, readme), []byte("---\n"), []byte("---\nid-style: slug\n"), 1))
+		}
+		writeRoundLog(t, entity, bytes.Replace(mustReadBytes(t, entity), []byte("id: task\n"), []byte("id:\n"), 1))
+		err := RecordSemantic(entity, inputForRound(briefing, log))
+		if style == "" {
+			if err == nil || err.Error() != "entity has no identity for correction round" {
+				t.Fatalf("blank id without slug style: err=%v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary, err := ValidateRoundFile(entity, "implementation/1")
+		if err != nil || summary.ID != "round:task:implementation:1" {
+			t.Fatalf("summary=%#v err=%v", summary, err)
+		}
+	}
+}
+
 func TestRoundFrozenLegacyFolderPointerReplaysUnchanged(t *testing.T) {
 	_, entity, briefing, log, _ := advisoryRoundFixture(t)
 	input := inputForRound(briefing, log)
